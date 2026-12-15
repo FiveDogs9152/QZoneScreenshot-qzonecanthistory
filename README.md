@@ -16,7 +16,9 @@
   <img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="license">
 </p>
 
-把**自己登录的** QQ 空间里的说说、相册、留言板，通过本机 Google Chrome 打开桌面网页版逐页截图并提取文字，存在本机，并导出成可离线浏览的成品。
+最初目的：为解决其他QQ空间历史存档项目存档不全时间错乱而不好用，而直接做了一个直接拉取空间内容、截图的暴力存档方案工具
+
+把**登录的** QQ 空间里的说说、相册、留言板，通过本机 Google Chrome 打开桌面网页版逐页截图并提取文字，存在本机，并导出成可离线浏览的成品。
 
 - 纯本地运行：Node.js（>= 24）+ `playwright-core`，驱动系统已安装的 Google Chrome。
 - 只读：不发布、不修改、不删除、不点赞评论，不调用 QQ 空间私有接口。
