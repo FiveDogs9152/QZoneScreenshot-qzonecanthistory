@@ -1,0 +1,8 @@
+node_modules/
+dist/
+QQ空间存档/
+运行数据/
+.dsh-progress/
+config/local.json
+*.log
+.DS_Store

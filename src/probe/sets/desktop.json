@@ -1,0 +1,35 @@
+{
+  "_note": "2026-11-06 实测表。内容均在 iframe#app_canvas_frame 内，见 spec §6.1",
+  "frames": {
+    "mood": "/qzone/app/mood_v6/html/index.html",
+    "photo": "/qzone/photo/v7/page/photo.html",
+    "msgboard": "/qzone/msgboard/msgbcanvas.html"
+  },
+  "feed": {
+    "listRoot": "#msgList",
+    "item": "#msgList > li.feed",
+    "itemTid": "#msgList > li.feed[data-tid=\"%s\"]",
+    "tidAttr": "data-tid",
+    "uinAttr": "data-uin",
+    "content": ".bd pre.content",
+    "author": ".bd .qz_311_author",
+    "expand": ".f_toggle a.has_more_con",
+    "timeLink": ".ft .info a.goDetail",
+    "device": ".ft .info span.custom-tail",
+    "privateMask": ".private_hd.private_show",
+    "like": ".box_extra .feed_like",
+    "commentCount": ".op a.comment_btn",
+    "images": ".bd img[src*=\"photo.store.qq.com\"]",
+    "hiddenClass": "none"
+  },
+  "album": {
+    "item": "li[class*=album], .mod_album_list li",
+    "cover": "img[src*=photogzmaz]",
+    "_status": "未实测精确类名，首跑用 --dump-dom 校准"
+  },
+  "board": {
+    "item": "li[class*=li], .mod_msglist li",
+    "pager": ".mod_pagenav",
+    "_status": "未实测精确类名，首跑用 --dump-dom 校准"
+  }
+}

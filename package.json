@@ -1,0 +1,22 @@
+{
+  "name": "qzone-screenshot",
+  "version": "0.2.0",
+  "private": true,
+  "description": "以自己的浏览器身份逐条截图存档 QQ 空间的说说、相册与留言板，不调用任何 QZone 接口",
+  "type": "commonjs",
+  "main": "src/cli.js",
+  "bin": {
+    "qzshot": "src/cli.js"
+  },
+  "scripts": {
+    "start": "node src/cli.js",
+    "test": "node --test --test-isolation=none test/unit/*.test.js",
+    "dist": "node scripts/build-dist.js"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "playwright-core": "^1.65.0"
+  }
+}

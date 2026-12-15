@@ -1,0 +1,28 @@
+{
+  "feedItem": [
+    ".feed-item",
+    "#feed_list .item",
+    "[class*=feed] [class*=item]",
+    ".list_item",
+    "li.item",
+    ".item"
+  ],
+  "timeNode": [
+    ".time",
+    "[class*=time]",
+    ".f-info",
+    "[class*=date]"
+  ],
+  "contentNode": [
+    ".content",
+    "[class*=content]",
+    ".txt",
+    "[class*=text]"
+  ],
+  "expandLink": [
+    "a:has-text('全文')",
+    "a:has-text('展开')",
+    "[class*=more]",
+    "[class*=expand]"
+  ]
+}

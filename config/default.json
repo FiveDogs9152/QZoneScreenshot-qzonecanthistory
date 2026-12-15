@@ -1,0 +1,36 @@
+{
+  "uin": "",
+  "urls": {
+    "feed": "https://user.qzone.qq.com/{uin}/311",
+    "album": "https://user.qzone.qq.com/{uin}/4",
+    "board": "https://user.qzone.qq.com/{uin}/334"
+  },
+  "timing": {
+    "slow": 1,
+    "scrollRoundPause": [800, 2500],
+    "scrollStepPause": [80, 260],
+    "scrollStepRatio": [0.55, 0.75],
+    "scrollStepsPerRound": [3, 6],
+    "detailPause": [4000, 8000],
+    "longBreakEvery": 20,
+    "longBreak": [30000, 60000],
+    "mouseMoveEvery": [5, 12],
+    "imageWait": 3000,
+    "navTimeout": 45000
+  },
+  "capture": {
+    "segmentHeight": 1600,
+    "maxSegments": 40,
+    "detailSplitAbove": 8000,
+    "types": ["card", "fullpage", "imgs", "detail"]
+  },
+  "retry": {
+    "item": 2,
+    "backoff": [1500, 4000],
+    "consecutiveFailLimit": 5
+  },
+  "archive": {
+    "title": "我的 QQ 空间存档",
+    "thumbWidth": 320
+  }
+}
