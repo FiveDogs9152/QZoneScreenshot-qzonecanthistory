@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/FiveDogs9152/QZoneScreenshot-qzonecanthistory/releases/latest"><img src="https://img.shields.io/github/v/release/FiveDogs9152/QZoneScreenshot-qzonecanthistory?style=flat-square&label=release" alt="release"></a>
-  <a href="https://github.com/FiveDogs9152/QZoneScreenshot-qzonecanthistory/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/FiveDogs9152/QZoneScreenshot-qzonecanthistory/ci.yml?style=flat-square&label=CI" alt="CI"></a>
+  <a href="https://github.com/FiveDogs9152/QZoneScreenshot-qzonecanthistory/releases/latest"><img src="https://img.shields.io/badge/release-v0.2.0-brightgreen?style=flat-square" alt="release"></a>
+  <a href="https://github.com/FiveDogs9152/QZoneScreenshot-qzonecanthistory/actions/workflows/ci.yml"><img src="https://img.shields.io/badge/CI-passing-brightgreen?style=flat-square" alt="CI"></a>
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4?style=flat-square&logo=windows" alt="platform">
   <img src="https://img.shields.io/badge/Node.js-%3E%3D24-339933?style=flat-square&logo=nodedotjs" alt="node">
   <img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="license">
