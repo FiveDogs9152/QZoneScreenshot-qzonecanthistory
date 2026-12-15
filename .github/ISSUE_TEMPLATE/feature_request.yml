@@ -1,0 +1,33 @@
+name: 功能建议
+description: 提出新功能或体验改进建议
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        欢迎提出建议！请尽量描述使用场景和希望达到的效果。
+  - type: textarea
+    id: problem
+    attributes:
+      label: 想解决什么问题
+      description: 现在哪里不方便？希望工具能帮你完成什么？
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的方案
+      description: 你希望它在 WebUI / CLI / 导出 / 打包里如何表现？
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 考虑过的替代方案
+      description: 选填
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: 范围确认
+      options:
+        - label: 建议针对本人账号的本地只读存档，不涉及抓取他人空间或调用第三方接口
+          required: true

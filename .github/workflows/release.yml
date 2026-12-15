@@ -1,0 +1,57 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Unit tests
+        run: npm test
+
+      - name: UI static/contract smoke
+        run: node test/ui-smoke.js
+
+      - name: Build Windows portable package
+        run: npm run dist
+
+      - name: Package portable zip
+        shell: pwsh
+        run: |
+          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+          $ver = "$($pkg.version)"
+          $asset = "dist/qzshot-v$ver-win-x64.zip"
+          Compress-Archive -Path "dist/qzshot" -DestinationPath $asset -CompressionLevel Optimal
+          $hash = (Get-FileHash $asset -Algorithm SHA256).Hash.ToLower()
+          "$hash  qzshot-v$ver-win-x64.zip" | Set-Content -Encoding ascii dist/SHA256SUMS.txt
+          $size = [math]::Round((Get-Item $asset).Length / 1MB, 1)
+          "ASSET=$asset" >> $env:GITHUB_ENV
+          Write-Host "Built $asset ($size MB), sha256=$hash"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: qzshot ${{ github.ref_name }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            ${{ env.ASSET }}
+            dist/SHA256SUMS.txt

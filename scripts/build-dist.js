@@ -12,7 +12,8 @@
  *     使用教程.md
  *     node_modules/playwright-core/   唯一运行时依赖（整包）
  *
- * 不打包：config/local.json、test/、scripts/、docs/、运行数据/、QQ空间存档/、data/、.dsh-progress/。
+ * 不打包：config/local.json、test/、scripts/、docs/superpowers/、运行数据/、QQ空间存档/、data/、.dsh-progress/。
+ * docs/assets/ 会随 README 复制，保证包内文档的图片可正常查看。
  * 运行时只需系统已安装 Google Chrome。
  *
  * 用法：node scripts/build-dist.js [--help]
@@ -103,6 +104,10 @@ function main() {
   for (const name of ['package.json', 'README.md', '使用教程.md']) {
     fs.copyFileSync(path.join(ROOT, name), path.join(APP, name));
   }
+  // README 内引用的品牌图与合成预览截图（运行时不需要，仅保证包内文档可读）
+  if (fs.existsSync(path.join(ROOT, 'docs', 'assets'))) {
+    copyDir(path.join(ROOT, 'docs', 'assets'), path.join(APP, 'docs', 'assets'));
+  }
   // 唯一运行时依赖，整包复制（其内部按相对路径找 driver）
   copyDir(playwrightDir, path.join(APP, 'node_modules', 'playwright-core'));
   // 本机 Node 可执行文件
@@ -192,7 +197,7 @@ function main() {
     path.join('app', 'config', 'local.json'),
     path.join('app', 'test'),
     path.join('app', 'scripts'),
-    path.join('app', 'docs'),
+    path.join('app', 'docs', 'superpowers'),
     path.join('app', 'data'),
     path.join('app', '运行数据'),
     path.join('app', 'QQ空间存档'),

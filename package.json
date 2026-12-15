@@ -3,6 +3,23 @@
   "version": "0.2.0",
   "private": true,
   "description": "以自己的浏览器身份逐条截图存档 QQ 空间的说说、相册与留言板，不调用任何 QZone 接口",
+  "license": "MIT",
+  "author": "FiveDogs9152",
+  "homepage": "https://github.com/FiveDogs9152/QZoneScreenshot-qzonecanthistory#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/FiveDogs9152/QZoneScreenshot-qzonecanthistory.git"
+  },
+  "bugs": {
+    "url": "https://github.com/FiveDogs9152/QZoneScreenshot-qzonecanthistory/issues"
+  },
+  "keywords": [
+    "qzone",
+    "screenshot",
+    "archive",
+    "playwright",
+    "backup"
+  ],
   "type": "commonjs",
   "main": "src/cli.js",
   "bin": {

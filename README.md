@@ -1,4 +1,20 @@
-# QQ 空间截图存档（qzshot）
+<p align="center">
+  <img src="docs/assets/banner.svg" alt="qzshot - QQ 空间截图存档" width="100%">
+</p>
+
+<h1 align="center">qzshot · QQ 空间截图存档</h1>
+
+<p align="center">
+  把说说、相册与留言板，截成一座能离线翻阅的个人小档案馆。
+</p>
+
+<p align="center">
+  <a href="https://github.com/FiveDogs9152/QZoneScreenshot-qzonecanthistory/releases/latest"><img src="https://img.shields.io/github/v/release/FiveDogs9152/QZoneScreenshot-qzonecanthistory?style=flat-square&label=release" alt="release"></a>
+  <a href="https://github.com/FiveDogs9152/QZoneScreenshot-qzonecanthistory/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/FiveDogs9152/QZoneScreenshot-qzonecanthistory/ci.yml?style=flat-square&label=CI" alt="CI"></a>
+  <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4?style=flat-square&logo=windows" alt="platform">
+  <img src="https://img.shields.io/badge/Node.js-%3E%3D24-339933?style=flat-square&logo=nodedotjs" alt="node">
+  <img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="license">
+</p>
 
 把**自己登录的** QQ 空间里的说说、相册、留言板，通过本机 Google Chrome 打开桌面网页版逐页截图并提取文字，存在本机，并导出成可离线浏览的成品。
 
@@ -7,7 +23,18 @@
 - 不下载视频；只保存页面可见的文字与图片（截图 / 配图 / 相册原图）。
 - 只面向自己账号的空间；不抓他人空间，不提供多账号。
 
+> **第一次使用？** 直接下载 [Releases](https://github.com/FiveDogs9152/QZoneScreenshot-qzonecanthistory/releases/latest) 里的 Windows 绿色包，解压后双击 `启动.bat`，不用安装 Node、不用手写配置。
 > 面向最终用户的零基础步骤见 [使用教程.md](使用教程.md)。本文档偏开发/项目视角。
+
+---
+
+## 界面预览
+
+<p align="center">
+  <img src="docs/assets/screenshot-dashboard.png" alt="仪表盘" width="49%">
+  <img src="docs/assets/screenshot-archive.png" alt="浏览存档" width="49%">
+</p>
+<p align="center"><sub>以上截图均由合成数据生成，不含任何真实 QQ 账号或空间内容</sub></p>
 
 ---
 
@@ -34,22 +61,26 @@
 - Windows 10/11，已安装 **Google Chrome**（不内置浏览器）。
 - 源码开发：**Node.js >= 24**（本机用 v24.12.0 验证；`package.json` 的 `engines.node` 为 `>=24`）。
 
-### 使用绿色包
+### 下载绿色版（推荐，零配置）
+
+1. 打开 [最新 Release](https://github.com/FiveDogs9152/QZoneScreenshot-qzonecanthistory/releases/latest)。
+2. 下载 `qzshot-v0.2.0-win-x64.zip`（同页提供 `SHA256SUMS.txt` 供校验）。
+3. 解压整个 `qzshot` 文件夹到任意位置（不要只拖出 `启动.bat`）。
+4. 双击 **`启动.bat`**：会打开控制台窗口并自动打开浏览器进入本地 WebUI。
+5. 首次在「登录」页点「扫码登录」，用手机 QQ 扫弹出的 Chrome 窗口里的二维码。
+6. 到「开始存档」页选分区/模式，点「开始存档」，在「任务」页看进度；到「浏览存档」页离线翻看，到「导出」页生成 ZIP / 单文件 HTML / JSON。
+
+绿色包不需要另装 Node；整个 `qzshot` 文件夹可整体移动/复制，运行数据与输出都保存在包内。
+本机只需已安装 Google Chrome。
+
+### 本地构建绿色包
 
 ```bash
 npm install        # 首次开发需要
 npm run dist       # 生成 dist/qzshot/
 ```
 
-然后到 `dist\qzshot\` 双击 **`启动.bat`**：
-
-1. 打开控制台窗口并自动打开浏览器进入本地 WebUI（`http://127.0.0.1:<端口>/?token=<令牌>`）。
-2. 首次在「登录」页点「扫码登录」，用手机 QQ 扫弹出的 Chrome 窗口里的二维码。
-3. 到「开始存档」页选分区/模式，点「开始存档」，在「任务」页看进度。
-4. 到「浏览存档」页离线翻看，到「导出」页生成 ZIP / 单文件 HTML / JSON。
-5. 关闭控制台窗口或按 `Ctrl+C` 退出。
-
-绿色包不需要另装 Node；整个 `dist\qzshot\` 文件夹可整体移动/复制，运行数据与输出都保存在包内。
+然后到 `dist\qzshot\` 双击 **`启动.bat`**。打包内容与自检项见[打包说明](#打包说明npm-run-dist)。
 
 ### 从源码运行
 
@@ -458,7 +489,7 @@ dist/qzshot/
 
 - 构建前会 `rmSync` 整个 `dist/qzshot`，确保旧源码、旧 `config/local.json`、旧数据不残留。
 - 构建后自检：必须存在 `node.exe`、`启动.bat`、`说明.txt`、`app/src/cli.js`、`app/src/web/public/{index.html,app.js,style.css}`、`app/config/default.json`、`app/README.md`、`app/使用教程.md`、`app/node_modules/playwright-core/package.json`；**绝不能存在** `app/config/local.json`、`app/test`、`app/scripts`、`app/docs`、`app/data`、`app/运行数据`、`app/QQ空间存档`。
-- **不打包**：`config/local.json`、`test/`、`scripts/`、`docs/`、其它 `node_modules` 包、运行数据、`QQ空间存档/`、`data/`、`.dsh-progress/`、`dist/` 本身。
+- **不打包**：`config/local.json`、`test/`、`scripts/`、`docs/superpowers/`、其它 `node_modules` 包、运行数据、`QQ空间存档/`、`data/`、`.dsh-progress/`、`dist/` 本身；`docs/assets/` 仅随 README 作为展示图复制。
 - `启动.bat` 运行 `node.exe src\cli.js %*`；无参数即启动 WebUI 并自动打开浏览器；退出码非 0 时打印退出码；结束前 `pause` 防止双击闪退。
 - 大小：当前构建 **165 个文件，约 99.5 MB**（其中 `node.exe` 约 86 MB，其余为 playwright-core 与源码/文档）。
 - 绿色包要求：Windows + 已安装 Google Chrome；不需要另装 Node（包内 Node 24，满足 `engines.node >= 24`）；当前唯一运行时依赖为 `playwright-core`。
@@ -484,3 +515,26 @@ dist/qzshot/
 - 清理输出：删除 `QQ空间存档/` 下不需要的时间戳文件夹，或清空整个 `QQ空间存档/`。
 - 绿色包整体移动/复制即可迁移；若设置过绝对路径输出目录，移动后到「设置」页确认或留空恢复默认。
 - 构建后确认 `dist/qzshot/app/config/` 只包含 `default.json`（无 `local.json`）；绿色包内不应有 `运行数据/`、`QQ空间存档/`、`data/`、测试或 cookie 文件。
+
+---
+
+## 参与贡献与发布
+
+- [CONTRIBUTING.md](CONTRIBUTING.md)：开发环境、测试命令、代码约定与发布流程。
+- [SECURITY.md](SECURITY.md)：本地数据保护、Web 服务安全边界与漏洞报告方式。
+- [CHANGELOG.md](CHANGELOG.md)：版本更新记录。
+- [LICENSE](LICENSE)：MIT License。
+
+### 自动化
+
+- `.github/workflows/ci.yml`：每次向 `main` 推送或提交 PR 时，在 `windows-latest` 上运行 `npm ci`、`npm test`、`node test/ui-smoke.js`、`npm run dist`，并冒烟测试绿色包 CLI。
+- `.github/workflows/release.yml`：推送 `v*` 标签后自动重新测试、构建绿色包、压缩为 `dist/qzshot-v<版本>-win-x64.zip`、生成 `SHA256SUMS.txt`，并发布 GitHub Release。
+
+手动发布时，在本地构建并上传资产即可：
+
+```bash
+npm test
+node test/ui-smoke.js
+npm run dist
+# 将 dist/qzshot 压缩为 dist/qzshot-v0.2.0-win-x64.zip，并生成 SHA256SUMS.txt
+```
