@@ -145,7 +145,7 @@ check('app.js：单文件原生 JS（use strict、无 import/export、无 eval/n
 const helpersStart = js.indexOf('function esc(value) {');
 const helpersEnd = js.indexOf('function loadingBox(');
 ok(helpersStart !== -1 && helpersEnd > helpersStart, '找不到纯函数区块（esc … loadingBox）');
-const helperNames = ['esc', 'checkAttr', 'selectedAttr', 'toCount', 'clampPct', 'fmtTime', 'whenOf', 'humanSize', 'baseName', 'mediaUrl', 'mediaInner', 'albumModeLabel', 'formatLabel', 'taskStatusLabel', 'taskKindLabel'];
+const helperNames = ['esc', 'checkAttr', 'selectedAttr', 'toCount', 'clampPct', 'fmtTime', 'whenOf', 'whenOrUnknown', 'humanSize', 'baseName', 'mediaUrl', 'mediaInner', 'albumModeLabel', 'formatLabel', 'taskStatusLabel', 'taskKindLabel'];
 const sandbox = {};
 sandbox.URLSearchParams = URLSearchParams;
 vm.createContext(sandbox);
@@ -217,11 +217,20 @@ check('格式化函数：humanSize / clampPct / fmtTime / whenOf / albumModeLabe
   ok(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(H.fmtTime(iso, true)), 'fmtTime(seconds) 格式应为 YYYY-MM-DD HH:mm:ss');
   eq(H.whenOf({ postedAt: null, postedAtRaw: '2023-05-01 12:00' }, 'postedAt', 'postedAtRaw'), '2023-05-01 12:00');
   eq(H.whenOf({ postedAt: '', postedAtRaw: '' }, 'postedAt', 'postedAtRaw'), '');
+  eq(H.whenOrUnknown('2026-11-03 14:09'), '2026-11-03 14:09');
+  eq(H.whenOrUnknown(''), '时间未知');
+  eq(H.whenOrUnknown('', '昨天 12:30'), '昨天 12:30');
+  eq(H.whenOrUnknown(null, null), '时间未知');
   eq(H.albumModeLabel('full'), '全部信息 + 全部原图');
   eq(H.albumModeLabel('cover'), '仅封面 + 信息');
   eq(H.albumModeLabel('info'), '仅信息');
   eq(H.taskStatusLabel('running'), '运行中');
   eq(H.taskStatusLabel('done'), '完成');
+  eq(H.taskStatusLabel('complete'), '完成');
+  eq(H.taskStatusLabel('partial'), '未完整');
+  eq(H.taskStatusLabel('blocked'), '访问受限');
+  eq(H.taskStatusLabel('login_required'), '需要登录');
+  eq(H.taskStatusLabel('stopped'), '已停止');
   eq(H.taskStatusLabel('error'), '失败');
   eq(H.taskStatusLabel('cancelled'), '已停止');
   eq(H.taskStatusLabel('idle'), '空闲');
@@ -612,8 +621,35 @@ check('任务页：进度百分比、状态中文映射、日志自动滚底、�
   return '进度/日志/停止/结果展示';
 });
 
-check('浏览存档：GET /api/archive 数据形状 {data} 与 feed/albums/board/assets 字段对齐', () => {
-  includes(js, "api('GET', '/api/archive')");
+// 规格 §11.1「查看器/WebUI 冒烟」：新状态、冷却倒计时、重试未完整项入口与导出失败提示。
+check('任务页：新状态提示、冷却倒计时、重试未完整项入口、导出失败提示', () => {
+  const taskSrc = sliceBetween(js, 'function taskResultHtml(task)', 'async function doStopTask(', 'task page');
+  // 非 complete 终态都要有对应文案，不能让用户只看到一个徽标
+  includes(taskSrc, "status === 'blocked'");
+  includes(taskSrc, "status === 'login_required'");
+  includes(taskSrc, "status === 'stopped'");
+  includes(taskSrc, 'WAF 冷却次数已用尽');
+  includes(taskSrc, '登录态失效');
+  // 冷却倒计时
+  includes(js, 'function cooldownRemainSec(until)');
+  includes(taskSrc, 'cooldownRemainSec(task.cooldownUntil)');
+  includes(taskSrc, 'cooldown-sec');
+  // 重试未完整项
+  includes(taskSrc, 'data-action="retry-incomplete"');
+  includes(taskSrc, '重试未完整项');
+  includes(js, 'async function doRetryIncomplete(btn)');
+  includes(js, "mode: 'retry'");
+  // 报告摘要与导出失败提示
+  includes(taskSrc, 'task.reportSummary');
+  includes(taskSrc, '未完整摘要');
+  includes(taskSrc, "summary.exportStatus === 'failed'");
+  includes(taskSrc, '导出失败');
+  // partial 也要显示结果（产物可用），不能只在 done 时显示
+  includes(taskSrc, 'isTaskFinished(status) ? taskResultHtml(task)');
+  return '新状态/冷却/重试/导出失败';
+});
+
+check('浏览存档：GET /api/archive 数据形状 {data} 与 feed/albums/board/assets 字段对齐', () => {  includes(js, "api('GET', '/api/archive')");
   const loadSrc = sliceBetween(js, 'function loadArchive()', 'function loadHistory()', 'loadArchive');
   includes(loadSrc, 'const data = resp && resp.data && typeof resp.data === \'object\' ? resp.data : {};');
   includes(loadSrc, 'feed: Array.isArray(data.feed) ? data.feed : [],');

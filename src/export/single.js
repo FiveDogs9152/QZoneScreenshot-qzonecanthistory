@@ -10,14 +10,55 @@ const MIME_BY_EXT = {
   '.webp': 'image/webp',
   '.gif': 'image/gif',
   '.svg': 'image/svg+xml',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mov': 'video/quicktime',
 };
+
+const DEFAULT_MAX_MEDIA_BYTES = 200 * 1024 * 1024;
 
 function mimeOf(file) {
   return MIME_BY_EXT[path.extname(String(file || '')).toLowerCase()] || 'application/octet-stream';
 }
 
-function buildSingleHtml(data, files) {
-  const map = new Map((Array.isArray(files) ? files : []).map((f) => [f.target, f.source]));
+function mediaLimitOf(opts = {}) {
+  if (opts.maxMediaBytes != null) return Number(opts.maxMediaBytes);
+  if (opts.maxMediaMB != null) return Number(opts.maxMediaMB) * 1024 * 1024;
+  return DEFAULT_MAX_MEDIA_BYTES;
+}
+
+// 单文件 HTML 把媒体全 base64 进正文，体积约 1.33 倍。
+// 不设闸门的后果是内存里拼一个几 GB 字符串然后 OOM，所以先按源文件求和拦一道。
+function assertMediaBudget(data, map, maxBytes) {
+  if (!Number.isFinite(maxBytes) || maxBytes < 0) return;
+  const seen = new Set();
+  let total = 0;
+  (function collect(node) {
+    if (typeof node === 'string') {
+      if (node.startsWith('素材/') && !seen.has(node)) {
+        seen.add(node);
+        const source = map.get(node);
+        if (source) { try { total += fs.statSync(source).size; } catch (_) {} }
+      }
+      return;
+    }
+    if (Array.isArray(node)) { node.forEach(collect); return; }
+    if (node && typeof node === 'object') Object.values(node).forEach(collect);
+  })(data);
+  if (total > maxBytes) {
+    const e = new Error(`单文件 HTML 媒体总量 ${total} 字节超过上限 ${maxBytes} 字节，请改用 ZIP 导出`);
+    e.code = 'SINGLE_MEDIA_OVER_LIMIT';
+    e.totalBytes = total;
+    e.maxBytes = maxBytes;
+    throw e;
+  }
+}
+
+function buildSingleHtml(data, files, opts = {}) {
+  const all = Array.isArray(files) ? files : [];
+  const map = new Map(all.map((f) => [f.target, f.source]));
+  assertMediaBudget(data, map, mediaLimitOf(opts));
+
   const resolved = data && typeof data === 'object' ? JSON.parse(JSON.stringify(data)) : {};
   const cache = new Map();
 
@@ -69,4 +110,24 @@ function buildSingleHtml(data, files) {
   return renderViewerHtml(resolved);
 }
 
-module.exports = { buildSingleHtml, mimeOf };
+function writeSingleHtml(data, files, targetPath, opts = {}) {
+  const html = buildSingleHtml(data, files, opts);
+  const tmp = `${targetPath}.part-${process.pid}`;
+  const fd = fs.openSync(tmp, 'w');
+  try {
+    const buf = Buffer.from(html, 'utf8');
+    for (let off = 0; off < buf.length; off += 1024 * 1024) {
+      fs.writeSync(fd, buf, off, Math.min(1024 * 1024, buf.length - off));
+    }
+    fs.fsyncSync(fd);
+  } catch (e) {
+    try { fs.closeSync(fd); } catch (_) {}
+    try { fs.rmSync(tmp, { force: true }); } catch (_) {}
+    throw e;
+  }
+  fs.closeSync(fd);
+  fs.renameSync(tmp, targetPath);
+  return { ok: true, bytes: fs.statSync(targetPath).size };
+}
+
+module.exports = { buildSingleHtml, writeSingleHtml, mimeOf, assertMediaBudget, mediaLimitOf };

@@ -16,7 +16,10 @@
     "longBreak": [30000, 60000],
     "mouseMoveEvery": [5, 12],
     "imageWait": 3000,
-    "navTimeout": 45000
+    "navTimeout": 45000,
+    "mediaPause": [800, 2000],
+    "phasePause": [8000, 15000],
+    "downloadTimeoutSec": 300
   },
   "capture": {
     "segmentHeight": 1600,
@@ -28,6 +31,17 @@
     "item": 2,
     "backoff": [1500, 4000],
     "consecutiveFailLimit": 5
+  },
+  "recovery": {
+    "maxAttempts": 3,
+    "backoffMs": [2000, 6000],
+    "jitterRatio": 0.2,
+    "cooldownsSec": [30, 120, 300],
+    "maxGlobalCooldowns": 3,
+    "consecutiveFailureLimit": 5
+  },
+  "export": {
+    "singleMaxMediaMB": 200
   },
   "archive": {
     "title": "我的 QQ 空间存档",

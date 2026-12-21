@@ -5,15 +5,21 @@ const { RUNTIME_DIR } = require('../config');
 
 const FILE = path.join(RUNTIME_DIR, 'manifest.jsonl');
 
-function append(rec) {
-  fs.mkdirSync(path.dirname(FILE), { recursive: true });
-  fs.appendFileSync(FILE, JSON.stringify(rec) + '\n', 'utf8');
+function file(runtimeDir = RUNTIME_DIR) {
+  return path.join(runtimeDir, 'manifest.jsonl');
 }
 
-function readAll(onBad) {
-  if (!fs.existsSync(FILE)) return [];
+function append(rec, runtimeDir = RUNTIME_DIR) {
+  const target = file(runtimeDir);
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.appendFileSync(target, JSON.stringify(rec) + '\n', 'utf8');
+}
+
+function readAll(onBad, runtimeDir = RUNTIME_DIR) {
+  const target = file(runtimeDir);
+  if (!fs.existsSync(target)) return [];
   const out = [];
-  for (const line of fs.readFileSync(FILE, 'utf8').split('\n')) {
+  for (const line of fs.readFileSync(target, 'utf8').split('\n')) {
     if (!line.trim()) continue;
     try { out.push(JSON.parse(line)); } catch (e) { if (onBad) onBad(e, line); }
   }
@@ -21,9 +27,9 @@ function readAll(onBad) {
 }
 
 /** feedId → 最后一条记录（状态以最后一条为准） */
-function index(onBad) {
+function index(onBad, runtimeDir = RUNTIME_DIR) {
   const m = new Map();
-  for (const rec of readAll(onBad)) {
+  for (const rec of readAll(onBad, runtimeDir)) {
     if (!rec || !rec.feedId) continue;
     const key = rec.feedId;
     const prev = m.get(key);
@@ -32,4 +38,4 @@ function index(onBad) {
   return m;
 }
 
-module.exports = { append, readAll, index, FILE };
+module.exports = { append, readAll, index, file, FILE };

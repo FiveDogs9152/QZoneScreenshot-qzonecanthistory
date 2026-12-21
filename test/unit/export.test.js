@@ -86,7 +86,7 @@ test('walkStore summarises synthetic archive and maps assets to unique targets',
     onWarn: (msg) => warnings.push(msg),
   });
 
-  assert.strictEqual(data.schema, 1);
+  assert.strictEqual(data.schema, 2);
   assert.strictEqual(data.title, '测试存档');
   assert.strictEqual(data.generatedAt, '2026-11-06T03:30:00.000Z');
   assert.deepStrictEqual(data.account, { uin: '123456' });
@@ -219,7 +219,7 @@ test('default export writes one timestamped folder with a single zip', async (t)
 
   const html = get('存档/存档总览.html').data.toString('utf8');
   assert.match(html, /^<!doctype html>/i);
-  assert.ok(html.includes('window.__QZ_DATA__'));
+  assert.ok(html.includes('id="qz-data"'));
   assert.ok(html.includes('素材/2026/说说/f1/卡片.png'));
   assert.ok(!/<script[^>]+\bsrc\s*=/i.test(html));
   assert.ok(!/<link[^>]+\bhref\s*=/i.test(html));
@@ -280,7 +280,7 @@ test('all formats export zip, single-file html and json in canonical order', asy
   assert.ok(!html.includes('素材/2026/说说/f1/卡片.png'));
   assert.ok(!html.includes('data:application/json'), '单文件不内嵌资料.json');
   assert.ok(html.includes('素材/2026/说说/f1/资料.json'), '单文件保留资料路径');
-  assert.ok(html.includes('window.__QZ_DATA__'));
+  assert.ok(html.includes('id="qz-data"'));
   assert.ok(!/<script[^>]+\bsrc\s*=/i.test(html));
   assert.strictEqual((html.match(/<script\b/gi) || []).length, 2);
 
@@ -450,7 +450,7 @@ test('export removes its output folder when JSON serialization fails', async (t)
   const { runtime, outRoot } = makeFixture(t);
   const orig = JSON.stringify;
   JSON.stringify = function (value, ...args) {
-    if (value && typeof value === 'object' && !Array.isArray(value) && value.schema === 1) {
+    if (value && typeof value === 'object' && !Array.isArray(value) && value.schema === 2) {
       throw new Error('模拟序列化失败');
     }
     return orig.call(JSON, value, ...args);

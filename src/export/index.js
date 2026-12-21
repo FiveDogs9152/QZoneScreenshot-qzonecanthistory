@@ -7,7 +7,7 @@ const settings = require('../store/settings');
 const { walkStore } = require('./store');
 const { renderViewerHtml } = require('./viewer');
 const { writeZip } = require('./zip');
-const { buildSingleHtml } = require('./single');
+const { writeSingleHtml } = require('./single');
 
 const FORMATS = Array.isArray(settings.FORMAT_ORDER) ? settings.FORMAT_ORDER : ['zip', 'single', 'json'];
 
@@ -90,71 +90,109 @@ async function exportArchive({ runtimeDir = RUNTIME_DIR, outRoot, formats, title
     }
   }
 
+  // 逐格式独立：一个格式失败不该连坐已成功的产物（旧实现整个 folder 删掉，
+  // 用户拿到的是「什么都没导出」，而不是「单文件失败但 ZIP 还在」）。
   const written = [];
-
-  const writeOutput = (format, filename, content) => {
-    const file = path.join(folder, filename);
-    fs.writeFileSync(file, content);
-    written.push({ format, path: file, bytes: fs.statSync(file).size });
-    return file;
+  const formatResults = [];
+  const addResult = (format, extra) => {
+    const row = { format, status: extra.status || 'success', ...extra };
+    formatResults.push(row);
+    if (row.status === 'success') {
+      written.push({ format, path: row.path, bytes: row.bytes || 0 });
+    }
+    return row;
+  };
+  const attempt = (format, fn) => {
+    try {
+      return fn();
+    } catch (e) {
+      if (format === 'single' && e && e.code === 'SINGLE_MEDIA_OVER_LIMIT') {
+        logger.warn('单文件 HTML 已跳过：媒体总量超限', { totalBytes: e.totalBytes, maxBytes: e.maxBytes });
+        addResult(format, { status: 'skipped', reason: 'single_media_over_limit', message: e.message });
+      } else {
+        logger.warn('导出格式失败', { format, error: e.message });
+        addResult(format, { status: 'failed', reason: e.code || 'export_format_failed', message: e.message });
+      }
+      return null;
+    }
   };
 
+  // 序列化失败意味着所有格式都没料可写，属整次导出失败：清掉空目录再抛。
+  let jsonText;
   try {
-    const jsonText = JSON.stringify(data, null, 2);
-    logger.info('开始导出存档', { formats: picked, folder });
-
-    if (picked.includes('zip')) {
-      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'qzshot-export-'));
-      try {
-        const archiveDir = path.join(tmp, '存档');
-        fs.mkdirSync(archiveDir, { recursive: true });
-        const overview = renderViewerHtml(data);
-        fs.writeFileSync(path.join(archiveDir, '存档总览.html'), overview, 'utf8');
-        for (const f of files) {
-          const dest = safeDest(archiveDir, f.target);
-          fs.mkdirSync(path.dirname(dest), { recursive: true });
-          fs.copyFileSync(f.source, dest);
-        }
-        fs.writeFileSync(path.join(archiveDir, '存档数据.json'), jsonText, 'utf8');
-
-        const entries = [
-          { name: '存档/', data: Buffer.alloc(0) },
-          { name: '存档/存档总览.html', data: Buffer.from(overview, 'utf8') },
-        ];
-        for (const f of files) {
-          entries.push({
-            name: `存档/${f.target}`,
-            data: fs.readFileSync(safeDest(archiveDir, f.target)),
-          });
-        }
-        entries.push({ name: '存档/存档数据.json', data: Buffer.from(jsonText, 'utf8') });
-
-        const out = path.join(folder, `QQ空间存档_文件夹版_${stamp}.zip`);
-        writeZip(out, entries);
-        written.push({ format: 'zip', path: out, bytes: fs.statSync(out).size });
-      } finally {
-        fs.rmSync(tmp, { recursive: true, force: true });
-      }
-    }
-
-    if (picked.includes('single')) {
-      writeOutput('single', `QQ空间存档_单文件_${stamp}.html`, buildSingleHtml(data, files));
-    }
-
-    if (picked.includes('json')) {
-      writeOutput('json', `QQ空间存档_数据_${stamp}.json`, jsonText);
-    }
-
-    logger.info('导出完成', { folder, files: written.length });
-    return { folder, stamp, formats: picked, files: written, counts: data.counts };
+    jsonText = JSON.stringify(data, null, 2);
   } catch (e) {
-    try {
-      fs.rmSync(folder, { recursive: true, force: true });
-    } catch (cleanupErr) {
-      logger.warn('导出失败后清理输出目录失败', { folder, error: cleanupErr.message });
-    }
+    try { fs.rmSync(folder, { recursive: true, force: true }); } catch (_) {}
     throw e;
   }
+  logger.info('开始导出存档', { formats: picked, folder });
+
+  if (picked.includes('zip')) {
+    let zipTmp = null;
+    attempt('zip', () => {
+      zipTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'qzshot-export-'));
+      const archiveDir = path.join(zipTmp, '存档');
+      fs.mkdirSync(archiveDir, { recursive: true });
+      const overview = renderViewerHtml(data);
+      fs.writeFileSync(path.join(archiveDir, '存档总览.html'), overview, 'utf8');
+      for (const f of files) {
+        const dest = safeDest(archiveDir, f.target);
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.copyFileSync(f.source, dest);
+      }
+      fs.writeFileSync(path.join(archiveDir, '存档数据.json'), jsonText, 'utf8');
+
+      const entries = [
+        { name: '存档/', data: Buffer.alloc(0) },
+        { name: '存档/存档总览.html', data: Buffer.from(overview, 'utf8') },
+      ];
+      for (const f of files) {
+        entries.push({
+          name: `存档/${f.target}`,
+          data: fs.readFileSync(safeDest(archiveDir, f.target)),
+        });
+      }
+      entries.push({ name: '存档/存档数据.json', data: Buffer.from(jsonText, 'utf8') });
+
+      const out = path.join(folder, `QQ空间存档_文件夹版_${stamp}.zip`);
+      writeZip(out, entries);
+      return addResult('zip', { path: out, bytes: fs.statSync(out).size });
+    });
+    if (zipTmp) { try { fs.rmSync(zipTmp, { recursive: true, force: true }); } catch (_) {} }
+  }
+
+  if (picked.includes('single')) {
+    attempt('single', () => {
+      const out = path.join(folder, `QQ空间存档_单文件_${stamp}.html`);
+      const maxMB = Number(
+        (loaded.export && loaded.export.singleMaxMediaMB)
+        || (settings.DEFAULTS.export && settings.DEFAULTS.export.singleMaxMediaMB)
+        || 200,
+      );
+      const r = writeSingleHtml(data, files, out, { maxMediaMB: maxMB });
+      return addResult('single', { path: out, bytes: r.bytes });
+    });
+  }
+
+  if (picked.includes('json')) {
+    attempt('json', () => {
+      // 先写 .part 再 rename：中途失败不会留下一个看起来完整的半个 JSON。
+      const txt = path.join(folder, `QQ空间存档_数据_${stamp}.json.part-${process.pid}`);
+      fs.writeFileSync(txt, jsonText, 'utf8');
+      const out = path.join(folder, `QQ空间存档_数据_${stamp}.json`);
+      fs.renameSync(txt, out);
+      return addResult('json', { path: out, bytes: fs.statSync(out).size });
+    });
+  }
+
+  if (!formatResults.some((r) => r.status === 'success')) {
+    try { fs.rmSync(folder, { recursive: true, force: true }); } catch (_) {}
+  }
+  const status = formatResults.some((r) => r.status === 'failed')
+    ? 'failed'
+    : (formatResults.some((r) => r.status === 'skipped') ? 'partial' : 'success');
+  logger.info('导出结束', { folder, files: written.length, status });
+  return { folder, stamp, formats: picked, formatResults, status, files: written, counts: data.counts };
 }
 
 module.exports = { exportArchive };

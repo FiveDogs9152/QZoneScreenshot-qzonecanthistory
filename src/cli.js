@@ -31,7 +31,8 @@ const USAGE = `用法: qzshot [命令] [选项]
     --ephemeral       仅本次登录，不保存登录态与 QQ 号
   run:
     --section         采集分区，可多次指定或逗号分隔：feed、album、board、all（默认 all）
-    --mode            采集模式：incremental 增量（默认）、fresh 重新采集全部、detail 只补说说详情
+    --mode            采集模式：incremental 增量（默认）、fresh 重新采集全部、detail 只补说说详情、
+                      retry 只补上次未完整的项（旧数据 legacy 不参与）
     --limit N         本次最多处理 N 条（正整数，默认不限）
     --slow 倍率       放大停顿时间（正数，默认 1）
     --album-mode      相册策略：full 全部信息与全部原图（默认）、cover 仅封面与信息、info 仅信息
@@ -49,11 +50,12 @@ const USAGE = `用法: qzshot [命令] [选项]
   qzshot logout
   qzshot run --section feed,album --mode fresh --limit 20 --slow 2
   qzshot run --section all --album-mode cover --no-export
+  qzshot run --mode retry
   qzshot export --formats zip,single,json
 `;
 
 const SECTIONS = ['feed', 'album', 'board'];
-const MODES = ['incremental', 'fresh', 'detail'];
+const MODES = ['incremental', 'fresh', 'detail', 'retry'];
 const ALBUM_MODES = ['full', 'cover', 'info'];
 const FORMATS = ['zip', 'single', 'json'];
 
@@ -293,6 +295,8 @@ async function cmdRun(rest = []) {
   const noExport = Boolean(flags.noExport);
 
   const { runCapture } = require('./core/capture');
+  const { mergeRunExport, exitCodeForReport } = require('./core/exit-code');
+  const { finalizeReport, writeReport } = require('./core/report');
   const log = makeRunLogger();
   let stopping = false;
   const onSignal = () => {
@@ -311,21 +315,51 @@ async function cmdRun(rest = []) {
       albumMode,
       logger: log,
       onProgress: ({ pct, msg }) => console.log(`[${pct ?? 0}%] ${msg || ''}`),
+      // 规格 §5.4：终端也要看得见冷却/重试，别让用户对着静止的进度条猜。
+      onEvent: (ev) => {
+        if (!ev || typeof ev !== 'object') return;
+        const secs = Math.round((Number(ev.waitMs) || 0) / 1000);
+        if (ev.event === 'cooldown_start') console.log(`[冷却] 触发访问限制，等待 ${secs} 秒（第 ${ev.cooldownIndex || 1} 次）`);
+        else if (ev.event === 'cooldown_end') console.log('[冷却] 结束，继续');
+        else if (ev.event === 'retry') console.log(`[重试] 第 ${ev.attempt} 次（${ev.kind || '未知'}），等待 ${secs} 秒`);
+      },
       shouldStop: () => stopping,
     });
 
-    let code = 0;
-    if (res.stopped || stopping) {
-      console.log('已停止');
-      code = 130;
-    } else if (!noExport) {
+    const report = res.report || null;
+    let exp = null;
+    if (!noExport) {
       const current = settings.load();
       if (current.autoExport) {
         const { exportArchive } = require('./export/index');
-        const exp = await exportArchive({ formats: current.exportFormats, log });
-        printExported(exp);
+        try {
+          exp = await exportArchive({ formats: current.exportFormats, log });
+          printExported(exp);
+        } catch (e) {
+          console.error('导出失败：' + ((e && e.message) || e));
+          if (report) {
+            report.exportStatus = 'failed';
+            report.export = { status: 'failed', errors: [{ message: String((e && e.message) || e) }], formats: {} };
+          }
+        }
       }
     }
+
+    // 返回码从报告派生：partial/blocked/login_required 各有独立码，脚本才能分流。
+    let code = 0;
+    if (report) {
+      if (exp) mergeRunExport(report, exp);
+      report.cancelled = Boolean(res.stopped || stopping);
+      if (report.cancelled) {
+        report.capture = { ...(report.capture || {}), execution: 'stopped', stopReason: 'cancelled' };
+      }
+      finalizeReport(report, {});
+      try { writeReport(RUNTIME_DIR, report); } catch (_) { /* 报告落盘失败不影响退出码 */ }
+      code = exitCodeForReport(report);
+    } else if (res.stopped || stopping) {
+      code = 130;
+    }
+    if (res.stopped || stopping) console.log('已停止');
 
     const s = res.stats || {};
     console.log(
@@ -357,6 +391,8 @@ async function cmdExport(rest = []) {
     throw e;
   }
   printExported(exp);
+  if (exp.status === 'failed') return 40;
+  if (exp.status === 'partial') return 21;
   return 0;
 }
 

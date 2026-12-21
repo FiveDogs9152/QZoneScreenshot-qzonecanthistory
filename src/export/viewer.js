@@ -1,5 +1,12 @@
 'use strict';
 
+// 离线查看器：一个自包含 HTML。三条硬规则（规格 §6.4）：
+// 1) 数据走 `<script type="application/json">`，不用 JS 字面量——正文里出现
+//    `</script>` 会直接截断文档，JSON 里转义成 \u003c 才安全。
+// 2) 运行时只用 createElement/textContent/setAttribute，绝不用 innerHTML——
+//    存档内容来自第三方页面，等于不可信输入。
+// 3) 媒体 src 只放行归档相对路径与 data:/api 白名单，链接只放行 http(s)。
+
 function esc(value) {
   return String(value == null ? '' : value)
     .replace(/&/g, '&amp;')
@@ -9,1139 +16,504 @@ function esc(value) {
     .replace(/'/g, '&#39;');
 }
 
-function fmtWhen(value) {
-  if (!value) return '';
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return String(value);
-  const p = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+function safeJson(value) {
+  return JSON.stringify(value)
+    .replace(/</g, '\\u003c')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
 }
 
-function countOf(value, fallback) {
+const count = (value, fallback = 0) => {
   const n = Number(value);
   return Number.isFinite(n) ? n : fallback;
-}
+};
 
-const CSS = `:root{
-  color-scheme:light dark;
-  --bg:#f4f2ec;
-  --bg-soft:#eae7df;
-  --surface:#fffdf8;
-  --surface-2:#f8f6f0;
-  --surface-translucent:rgba(255,253,248,.9);
-  --ink:#1d2521;
-  --muted:#68726d;
-  --line:#ddd9cf;
-  --placeholder:#e9e5dc;
-  --accent:#2f6f5e;
-  --accent-strong:#1f5647;
-  --accent-soft:#e2efe9;
-  --accent-2:#d67d45;
-  --glow:rgba(47,111,94,.10);
-  --shadow-sm:0 1px 2px rgba(31,45,38,.05);
-  --shadow:0 14px 38px rgba(31,45,38,.08);
-  --shadow-lg:0 28px 80px rgba(20,30,26,.25);
-  --overlay:rgba(18,24,21,.55);
-}
-@media (prefers-color-scheme:dark){
-  :root{
-    --bg:#121615;
-    --bg-soft:#1a201e;
-    --surface:#1d2422;
-    --surface-2:#242c29;
-    --surface-translucent:rgba(29,36,34,.9);
-    --ink:#e7ede9;
-    --muted:#98a39d;
-    --line:#313b37;
-    --placeholder:#27312d;
-    --accent:#7cc4ad;
-    --accent-strong:#a7e2ce;
-    --accent-soft:rgba(124,196,173,.14);
-    --accent-2:#f0a66f;
-    --glow:rgba(124,196,173,.08);
-    --shadow-sm:0 1px 2px rgba(0,0,0,.3);
-    --shadow:0 14px 38px rgba(0,0,0,.28);
-    --shadow-lg:0 28px 80px rgba(0,0,0,.5);
-    --overlay:rgba(0,0,0,.72);
-  }
-}
-*,*::before,*::after{box-sizing:border-box}
+const CSS = `
 [hidden]{display:none!important}
-html{-webkit-text-size-adjust:100%}
-body{
-  margin:0;
-  min-height:100vh;
-  background:radial-gradient(circle at 12% -4%,var(--glow),transparent 44%),var(--bg);
-  color:var(--ink);
-  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
-  font-size:15px;
-  line-height:1.65;
-}
-body.locked{overflow:hidden}
-button,input,select{font:inherit;color:inherit}
-button{cursor:pointer}
-:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.page{max-width:1120px;margin:0 auto;padding:28px 20px 72px}
-.hero{
-  position:relative;
-  overflow:hidden;
-  padding:28px 30px;
-  border:1px solid var(--line);
-  border-radius:22px;
-  background:var(--surface);
-  box-shadow:var(--shadow);
-}
-.hero::before{
-  content:"";
-  position:absolute;
-  inset:0 0 auto 0;
-  height:4px;
-  background:linear-gradient(90deg,var(--accent),var(--accent-2));
-}
-.eyebrow{
-  color:var(--accent);
-  font-size:11px;
-  font-weight:750;
-  letter-spacing:.17em;
-  text-transform:uppercase;
-}
-h1{
-  margin:8px 0 12px;
-  font-size:clamp(25px,4vw,36px);
-  line-height:1.2;
-  letter-spacing:-.02em;
-}
-.hero-meta{
-  display:flex;
-  flex-wrap:wrap;
-  gap:6px 20px;
-  color:var(--muted);
-  font-size:13px;
-}
-.hero-stats{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
-.stat{
-  display:inline-flex;
-  align-items:baseline;
-  gap:5px;
-  padding:6px 12px;
-  border-radius:999px;
-  background:var(--accent-soft);
-  color:var(--accent-strong);
-  font-size:13px;
-  font-weight:600;
-}
-.stat b{font-size:15px}
-.toolbar{
-  position:sticky;
-  top:12px;
-  z-index:20;
-  display:flex;
-  align-items:center;
-  flex-wrap:wrap;
-  gap:10px 12px;
-  margin:18px 0 22px;
-  padding:11px;
-  border:1px solid var(--line);
-  border-radius:16px;
-  background:var(--surface-translucent);
-  box-shadow:var(--shadow-sm);
-  backdrop-filter:blur(10px);
-}
-.tabs{
-  display:flex;
-  gap:3px;
-  padding:4px;
-  border-radius:12px;
-  background:var(--bg-soft);
-}
-.tab{
-  border:0;
-  border-radius:9px;
-  background:transparent;
-  padding:8px 14px;
-  color:var(--muted);
-  font-size:14px;
-  white-space:nowrap;
-  transition:background .15s,color .15s,box-shadow .15s;
-}
-.tab:hover{color:var(--ink)}
-.tab[aria-selected="true"]{
-  background:var(--surface);
-  color:var(--ink);
-  font-weight:650;
-  box-shadow:var(--shadow-sm);
-}
-.tab-count{
-  display:inline-block;
-  min-width:18px;
-  margin-left:3px;
-  color:var(--muted);
-  font-size:11px;
-  font-variant-numeric:tabular-nums;
-}
-.filters{
-  display:flex;
-  flex:1 1 300px;
-  justify-content:flex-end;
-  gap:8px;
-  min-width:0;
-}
-.search-input,.year-select{
-  height:38px;
-  border:1px solid var(--line);
-  border-radius:10px;
-  background:var(--surface);
-  padding:0 11px;
-  outline:none;
-  transition:border-color .15s,box-shadow .15s;
-}
-.search-input{flex:1 1 220px;min-width:0}
-.year-select{flex:0 0 auto;padding-right:28px}
-.search-input:focus,.year-select:focus{
-  border-color:var(--accent);
-  box-shadow:0 0 0 3px var(--accent-soft);
-}
-.card{
-  border:1px solid var(--line);
-  background:var(--surface);
-  box-shadow:var(--shadow-sm);
-  transition:transform .16s,border-color .16s,box-shadow .16s;
-}
-.card[role="button"]{cursor:pointer}
-.card[role="button"]:hover,.card[role="button"]:focus-visible{
-  transform:translateY(-2px);
-  border-color:var(--accent);
-  box-shadow:var(--shadow);
-}
-.feed-list{
-  display:grid;
-  grid-template-columns:repeat(auto-fill,minmax(340px,1fr));
-  gap:14px;
-}
-.feed-card{
-  display:flex;
-  gap:15px;
-  align-items:flex-start;
-  padding:14px;
-  border-radius:16px;
-}
-.thumb{
-  position:relative;
-  flex:0 0 112px;
-  width:112px;
-  height:112px;
-  overflow:hidden;
-  border-radius:12px;
-  background:var(--placeholder);
-}
-.feed-body{
-  display:flex;
-  flex:1;
-  flex-direction:column;
-  gap:8px;
-  min-width:0;
-  min-height:112px;
-}
-.feed-text{
-  margin:0;
-  white-space:pre-wrap;
-  overflow-wrap:anywhere;
-  line-height:1.62;
-  display:-webkit-box;
-  overflow:hidden;
-  -webkit-box-orient:vertical;
-  -webkit-line-clamp:4;
-}
-.meta-row{
-  display:flex;
-  flex-wrap:wrap;
-  gap:5px 10px;
-  align-items:center;
-  margin-top:auto;
-  color:var(--muted);
-  font-size:12px;
-}
-.meta-chip{
-  display:inline-flex;
-  align-items:center;
-  max-width:100%;
-  overflow:hidden;
-  text-overflow:ellipsis;
-  white-space:nowrap;
-}
-.meta-chip + .meta-chip::before{content:"·";margin-right:10px;color:var(--line)}
-.album-grid{
-  display:grid;
-  grid-template-columns:repeat(auto-fill,minmax(220px,1fr));
-  gap:16px;
-}
-.album-card{overflow:hidden;border-radius:16px}
-.album-cover{position:relative;width:100%;aspect-ratio:4/3;background:var(--placeholder)}
-.album-info{padding:12px 14px 14px}
-.album-name{
-  margin:0 0 5px;
-  overflow:hidden;
-  text-overflow:ellipsis;
-  white-space:nowrap;
-  font-size:15px;
-  font-weight:650;
-}
-.album-desc{
-  margin:0 0 8px;
-  color:var(--muted);
-  font-size:13px;
-  display:-webkit-box;
-  overflow:hidden;
-  -webkit-box-orient:vertical;
-  -webkit-line-clamp:2;
-}
-.board-list{display:grid;gap:12px}
-.board-card{
-  display:flex;
-  gap:14px;
-  align-items:flex-start;
-  padding:12px;
-  border-radius:14px;
-}
-.board-card .thumb{flex-basis:116px;width:116px;height:88px;border-radius:10px}
-.board-card .feed-body{min-height:88px}
-.board-card .meta-row{margin-top:0}
-.board-author{font-weight:650}
-.empty{
-  padding:46px 20px;
-  border:1px dashed var(--line);
-  border-radius:16px;
-  background:var(--surface-2);
-  color:var(--muted);
-  text-align:center;
-}
-.empty strong{display:block;margin-bottom:5px;color:var(--ink);font-size:16px}
-.empty p{margin:0;font-size:13px}
-.empty.compact{padding:26px 16px}
-.img-wrap{
-  position:relative;
-  display:flex;
-  align-items:center;
-  justify-content:center;
-  width:100%;
-  height:100%;
-  overflow:hidden;
-  background:var(--placeholder);
-}
-.img-wrap img{
-  position:absolute;
-  inset:0;
-  display:block;
-  width:100%;
-  height:100%;
-  object-fit:cover;
-}
-.img-wrap .placeholder{
-  padding:8px;
-  color:var(--muted);
-  font-size:12px;
-  line-height:1.5;
-  text-align:center;
-}
-.img-wrap:not(.is-missing) .placeholder{display:none}
-.img-wrap.is-missing img{display:none}
-.overlay{
-  position:fixed;
-  inset:0;
-  z-index:50;
-  display:flex;
-  align-items:flex-start;
-  justify-content:center;
-  padding:28px 16px;
-  overflow-y:auto;
-  background:var(--overlay);
-}
-.modal{
-  position:relative;
-  width:min(860px,100%);
-  margin:auto;
-  padding:26px;
-  border:1px solid var(--line);
-  border-radius:20px;
-  background:var(--surface);
-  box-shadow:var(--shadow-lg);
-}
-.icon-btn{
-  display:inline-flex;
-  align-items:center;
-  justify-content:center;
-  width:34px;
-  height:34px;
-  border:1px solid var(--line);
-  border-radius:999px;
-  background:var(--surface);
-  color:var(--ink);
-  font-size:20px;
-  line-height:1;
-  transition:background .15s,border-color .15s;
-}
-.icon-btn:hover{background:var(--bg-soft);border-color:var(--accent)}
-.modal-close{position:absolute;top:13px;right:13px;z-index:2}
-.detail-head{padding-right:40px;margin-bottom:12px}
-.detail-head .eyebrow{color:var(--accent-2)}
-.modal-title{margin:4px 0 0;font-size:22px;line-height:1.35;letter-spacing:-.01em;overflow-wrap:anywhere}
-.detail-chips{display:flex;flex-wrap:wrap;gap:5px 10px;margin:0 0 16px;color:var(--muted);font-size:12px}
-.detail-chips .meta-chip + .meta-chip::before{content:"·";margin-right:10px;color:var(--line)}
-.detail-shot,.gallery-item,.photo-item{
-  position:relative;
-  overflow:hidden;
-  border:1px solid var(--line);
-  background:var(--placeholder);
-}
-.detail-shot{
-  width:100%;
-  max-height:68vh;
-  margin:0 0 16px;
-  border-radius:14px;
-  cursor:zoom-in;
-}
-.detail-shot .img-wrap{height:auto;min-height:120px;max-height:68vh}
-.detail-shot .img-wrap img{position:static;width:auto;max-width:100%;height:auto;max-height:68vh;object-fit:contain}
-.detail-text{
-  margin:0 0 18px;
-  white-space:pre-wrap;
-  overflow-wrap:anywhere;
-  font-size:16px;
-  line-height:1.8;
-}
-.section-title{
-  margin:22px 0 10px;
-  padding-top:16px;
-  border-top:1px solid var(--line);
-  font-size:13px;
-  font-weight:700;
-  letter-spacing:.04em;
-  color:var(--muted);
-}
-.gallery{
-  display:grid;
-  grid-template-columns:repeat(auto-fill,minmax(140px,1fr));
-  gap:10px;
-}
-.gallery-item{aspect-ratio:1;border-radius:10px;cursor:zoom-in}
-.gallery-item .img-wrap img,.photo-item .img-wrap img{object-fit:cover}
-.photo-grid{
-  display:grid;
-  grid-template-columns:repeat(auto-fill,minmax(160px,1fr));
-  gap:12px;
-  margin-top:16px;
-}
-.photo-item{aspect-ratio:1;border-radius:12px;cursor:zoom-in}
-.comment-list{margin-top:2px}
-.comment{padding:10px 0;border-top:1px dashed var(--line);font-size:14px}
-.comment:first-child{border-top:0;padding-top:2px}
-.comment-top{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px}
-.comment-author{font-weight:650}
-.comment-time{color:var(--muted);font-size:12px}
-.comment-text{margin-top:3px;white-space:pre-wrap;overflow-wrap:anywhere}
-.lightbox{
-  position:fixed;
-  inset:0;
-  z-index:90;
-  display:flex;
-  align-items:center;
-  justify-content:center;
-  background:rgba(8,10,9,.94);
-  color:#f4f6f4;
-}
-.lb-stage{
-  display:flex;
-  align-items:center;
-  justify-content:center;
-  width:100%;
-  height:100%;
-  padding:54px 74px 58px;
-}
-.lb-content{display:flex;align-items:center;justify-content:center;max-width:100%;max-height:100%}
-.lb-img{
-  display:block;
-  max-width:calc(100vw - 148px);
-  max-height:calc(100vh - 112px);
-  object-fit:contain;
-  border-radius:6px;
-  box-shadow:0 20px 70px rgba(0,0,0,.5);
-}
-.lb-missing{
-  padding:28px 34px;
-  border:1px dashed rgba(255,255,255,.28);
-  border-radius:14px;
-  color:rgba(255,255,255,.72);
-  font-size:14px;
-}
-.lb-btn{
-  position:absolute;
-  z-index:2;
-  display:inline-flex;
-  align-items:center;
-  justify-content:center;
-  width:44px;
-  height:44px;
-  border:1px solid rgba(255,255,255,.22);
-  border-radius:999px;
-  background:rgba(20,24,22,.72);
-  color:#fff;
-  font-size:26px;
-  line-height:1;
-}
-.lb-btn:hover{background:rgba(255,255,255,.16)}
-.lb-btn:disabled{opacity:.3;cursor:default}
-.lb-close{top:16px;right:16px}
-.lb-prev{left:16px;top:50%;margin-top:-22px}
-.lb-next{right:16px;top:50%;margin-top:-22px}
-.lb-count{
-  position:absolute;
-  left:50%;
-  bottom:18px;
-  transform:translateX(-50%);
-  padding:4px 12px;
-  border-radius:999px;
-  background:rgba(20,24,22,.72);
-  color:rgba(255,255,255,.86);
-  font-size:12px;
-  font-variant-numeric:tabular-nums;
-  pointer-events:none;
-}
-@media (max-width:640px){
-  .page{padding:14px 12px 44px}
-  .hero{padding:20px 18px;border-radius:17px}
-  .toolbar{top:6px;padding:9px;border-radius:14px}
-  .tabs{width:100%}
-  .tab{flex:1;padding:8px 6px;font-size:13px}
-  .filters{flex-basis:100%;justify-content:stretch}
-  .search-input{flex:1 1 auto}
-  .feed-list{grid-template-columns:1fr}
-  .feed-card{gap:12px;padding:12px}
-  .thumb{flex-basis:88px;width:88px;height:88px}
-  .feed-body{min-height:88px}
-  .board-card{flex-direction:column}
-  .board-card .thumb{width:100%;height:auto;aspect-ratio:16/9;flex-basis:auto}
-  .board-card .feed-body{min-height:0}
-  .overlay{padding:10px 8px}
-  .modal{padding:20px 16px;border-radius:16px}
-  .modal-title{font-size:19px}
-  .gallery{grid-template-columns:repeat(auto-fill,minmax(112px,1fr))}
-  .photo-grid{grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:8px}
-  .lb-stage{padding:58px 12px 64px}
-  .lb-btn{width:40px;height:40px;font-size:23px}
-  .lb-prev{left:8px}
-  .lb-next{right:8px}
-  .lb-img{max-width:calc(100vw - 28px);max-height:calc(100vh - 126px)}
-}
-@media (prefers-reduced-motion:reduce){
-  *,*::before,*::after{transition:none!important;scroll-behavior:auto!important}
-}`;
+:root{color-scheme:light dark;--bg:#eef0f4;--card:#fff;--ink:#17202a;--muted:#667085;--line:#dde2ea;--accent:#2f6fdf;--soft:#eef4ff;--warn:#b54708;--warnbg:#fff5e6;--overlay:rgba(8,12,20,.72)}
+@media(prefers-color-scheme:dark){:root{--bg:#11151b;--card:#1a2028;--ink:#e9eef5;--muted:#98a2b3;--line:#2a3340;--accent:#7aa7ff;--soft:#1b2942;--warn:#fdb022;--warnbg:#3a2a0d;--overlay:rgba(0,0,0,.82)}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;line-height:1.65}
+button,input,select{font:inherit;color:inherit}button{cursor:pointer}
+.page{max-width:960px;margin:0 auto;padding:20px 14px 64px}
+header.top{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:16px 18px;background:var(--card);border:1px solid var(--line);border-radius:16px}
+header.top h1{font-size:20px;margin:0}.meta{color:var(--muted);font-size:12px}.tabs{display:flex;gap:6px;flex-wrap:wrap}
+.tab,.mode-btn,.pill{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:6px 12px;font-size:13px}.tab[aria-selected="true"],.mode-btn[aria-pressed="true"]{background:var(--accent);color:#fff;border-color:var(--accent)}
+.toolbar{position:sticky;top:8px;z-index:10;display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:12px 0;padding:10px;background:var(--card);border:1px solid var(--line);border-radius:14px}
+.search{flex:1 1 200px;min-width:140px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}.year{padding:8px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+.list{display:grid;gap:12px}.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;display:flex;gap:12px}.card.click{cursor:pointer}.avatar{width:40px;height:40px;flex:0 0 40px;border-radius:50%;background:var(--accent);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700}.body{flex:1;min-width:0}.author{font-weight:700}.text{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0}.chips{display:flex;gap:6px;flex-wrap:wrap;font-size:12px;color:var(--muted)}.badge{display:inline-block;padding:1px 8px;border-radius:999px;background:var(--warnbg);color:var(--warn);font-size:12px}
+.photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px;margin-top:10px}.photos img,.thumb img,.shot img,.lv img{width:100%;height:100%;object-fit:cover;display:block;border-radius:10px}.photos figure{margin:0;aspect-ratio:1;background:var(--line);border-radius:10px;overflow:hidden}.thumb{width:84px;height:84px;flex:0 0 84px;background:var(--line);border-radius:10px;overflow:hidden}
+video{width:100%;max-height:70vh;background:#000;border-radius:12px;display:block;margin-top:8px}.shot{margin-top:10px;border-radius:10px;overflow:hidden;border:1px solid var(--line)}summary{cursor:pointer;color:var(--muted);font-size:13px}
+.comments{margin-top:10px;border-top:1px solid var(--line);padding-top:8px}.comment{padding:7px 0;border-bottom:1px dashed var(--line);font-size:14px}.comment:last-child{border-bottom:0}.ctime{color:var(--muted);font-size:12px;margin-left:6px}.reply{margin-left:18px;padding-left:10px;border-left:2px solid var(--line);margin-top:6px}.empty{padding:36px;text-align:center;color:var(--muted)}
+.overlay{position:fixed;inset:0;z-index:80;background:var(--overlay);overflow:auto;padding:18px 10px}.sheet{max-width:760px;margin:0 auto;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px}.sheet-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px}.close{border:0;background:transparent;font-size:28px;line-height:1}
+.lightbox{position:fixed;inset:0;z-index:120;background:#000d;display:flex;align-items:center;justify-content:center;padding:20px}.lightbox img{max-width:100%;max-height:100%;object-fit:contain}.lb-close{position:fixed;top:12px;right:12px;color:#fff;background:#0008;border:0;border-radius:999px;width:40px;height:40px;font-size:24px}
+@media(max-width:600px){.page{padding:10px 8px 44px}header.top{align-items:flex-start;flex-direction:column}.card{padding:12px}.compact .thumb{display:none}}
+`;
 
-function viewerRuntime() {
+function runtime() {
   'use strict';
-  const DATA = window.__QZ_DATA__ || {};
-  const feed = Array.isArray(DATA.feed) ? DATA.feed : [];
-  const albums = Array.isArray(DATA.albums) ? DATA.albums : [];
-  const board = Array.isArray(DATA.board) ? DATA.board : [];
-  const state = { tab: 'feed', query: '', year: 'all' };
-
-  const $ = (id) => document.getElementById(id);
-  const view = $('view');
-  const qInput = $('q');
-  const yearSelect = $('year');
-  const modal = $('modal');
-  const modalBody = $('modal-body');
-  const modalClose = $('modal-close');
-  const lightbox = $('lightbox');
-  const lbContent = $('lb-content');
-  const lbCount = $('lb-count');
-  const tabs = Array.prototype.slice.call(document.querySelectorAll('.tab'));
-  let lbItems = [];
-  let lbIndex = 0;
+  var DATA = {};
+  try { DATA = JSON.parse(document.getElementById('qz-data').textContent || '{}'); } catch (_) { DATA = {}; }
+  var feed = Array.isArray(DATA.feed) ? DATA.feed : [];
+  var albums = Array.isArray(DATA.albums) ? DATA.albums : [];
+  var board = Array.isArray(DATA.board) ? DATA.board : [];
+  var state = { tab: 'feed', mode: 'stream', query: '', year: 'all' };
+  var $ = function (id) { return document.getElementById(id); };
+  var view = $('view'), q = $('q'), yearSel = $('year'), modal = $('modal'), sheet = $('sheet'), lb = $('lightbox');
 
   function h(tag, cls, text) {
-    const node = document.createElement(tag);
-    if (cls) node.className = cls;
-    if (text !== undefined && text !== null) node.textContent = String(text);
-    return node;
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined && text !== null) n.textContent = String(text);
+    return n;
   }
+  function clear(n) { while (n.firstChild) n.removeChild(n.firstChild); }
+  function num(v) { if (v === null || v === undefined || v === '') return null; var n = Number(v); return Number.isFinite(n) ? n : null; }
+  function pad(n) { return String(n).padStart(2, '0'); }
 
-  function clear(node) {
-    while (node.firstChild) node.removeChild(node.firstChild);
-  }
-
-  function toInt(value) {
-    if (value === null || value === undefined) return null;
-    if (typeof value === 'string' && value.trim() === '') return null;
-    const n = Number(value);
-    return Number.isFinite(n) ? n : null;
-  }
-
-  function fmtTime(value) {
-    if (!value) return '';
-    const d = new Date(value);
-    if (Number.isNaN(d.getTime())) return String(value);
-    const p = (n) => String(n).padStart(2, '0');
-    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) +
-      ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
-  }
-
-  function yearOfValue(value) {
-    if (!value) return '';
-    const m = /^(\d{4})/.exec(String(value));
-    if (m) return m[1];
-    const d = new Date(value);
-    return Number.isNaN(d.getTime()) ? '' : String(d.getFullYear());
-  }
-
-  function itemYear(tab, item) {
-    if (!item) return '';
-    if (tab === 'album') return yearOfValue(item.createTime);
-    return yearOfValue(item.postedAt) || yearOfValue(item.postedAtRaw);
-  }
-
-  function assetVal(value) {
-    if (typeof value === 'string') return value;
-    if (value && typeof value === 'object') {
-      return assetVal(value.file) || assetVal(value.url) || assetVal(value.src) || null;
+  function fmtTime(tv, fallback) {
+    if (tv && typeof tv === 'object') {
+      if (tv.precision === 'day') {
+        var day = tv.at ? String(tv.at).trim() : (tv.raw ? String(tv.raw).trim() : '');
+        if (/^\d{4}-\d{1,2}-\d{1,2}/.test(day)) {
+          var dp = day.slice(0, 10).split('-');
+          return dp[0] + '-' + pad(dp[1]) + '-' + pad(dp[2]);
+        }
+        return day || '时间未知';
+      }
+      if (tv.at) {
+        var d = new Date(tv.at);
+        if (!isNaN(d.getTime())) {
+          return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
+            + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+        }
+        return String(tv.at);
+      }
+      if (tv.raw) return String(tv.raw);
+      return '时间未知';
     }
+    if (fallback) {
+      var s = String(fallback).trim();
+      if (/^\d{4}-\d{1,2}-\d{1,2}$/.test(s)) { var p = s.split('-'); return p[0] + '-' + pad(p[1]) + '-' + pad(p[2]); }
+      return s;
+    }
+    return '时间未知';
+  }
+
+  // 媒体门：只认归档内相对路径、data: 图片/视频、同源媒体接口。
+  // 其余（javascript:、http 外链、协议相对）一律返回 null，调用方渲染占位。
+  function safeMedia(v) {
+    if (v && typeof v === 'object') v = v.file || v.src || v.url;
+    if (typeof v !== 'string') return null;
+    if (v.indexOf('素材/') === 0 || v.indexOf('data:image/') === 0
+      || v.indexOf('data:video/') === 0 || v.indexOf('/api/media?') === 0) return v;
     return null;
   }
-
-  function imageList(value) {
-    return Array.isArray(value) ? value.map(assetVal).filter(Boolean) : [];
+  function mediaList(v) {
+    return Array.isArray(v) ? v.map(safeMedia).filter(Boolean) : (safeMedia(v) ? [safeMedia(v)] : []);
   }
-
-  function feedImages(item) {
-    return imageList(item && item.assets ? item.assets.images : null);
+  function addLink(parent, url, text) {
+    if (typeof url !== 'string') return;
+    try { var u = new URL(url); if (u.protocol !== 'http:' && u.protocol !== 'https:') return; } catch (_) { return; }
+    var a = h('a', null, text || url);
+    a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+    parent.appendChild(a);
   }
-
-  function feedThumb(item) {
-    const a = (item && item.assets) || {};
-    return assetVal(a.card) || assetVal(a.detail) || feedImages(item)[0] || null;
+  function image(src, alt, cls) {
+    var box = h('figure', cls || '');
+    var s = safeMedia(src);
+    if (!s) { box.appendChild(h('span', 'meta', '图片缺失')); return box; }
+    var img = h('img');
+    img.loading = 'lazy'; img.decoding = 'async'; img.alt = alt || ''; img.src = s;
+    img.addEventListener('error', function () { box.classList.add('missing'); });
+    img.addEventListener('click', function (e) { e.stopPropagation(); openLightbox(s); });
+    box.appendChild(img);
+    return box;
   }
-
-  function albumPhotos(item) {
-    const list = item && item.assets && Array.isArray(item.assets.photos) ? item.assets.photos : [];
-    return list.map(assetVal).filter(Boolean);
-  }
-
-  function commentsText(item) {
-    const list = Array.isArray(item.comments) ? item.comments : [];
-    return list.map((c) => {
-      if (!c || typeof c !== 'object') return String(c || '');
-      return [c.author, c.text].filter(Boolean).join(' ');
-    }).join(' ');
-  }
-
-  function haystack(tab, item) {
-    let parts;
-    if (tab === 'feed') {
-      parts = [item.text, item.device, item.postedAtRaw, item.id, item.feedId, commentsText(item)];
-    } else if (tab === 'album') {
-      parts = [item.name, item.desc, item.albumId, item.createTime, item.lastUpload];
-    } else {
-      parts = [item.text, item.author, item.authorUin, item.floor, item.postedAtRaw, item.id, item.commentId];
-    }
-    const hay = parts.filter((x) => x !== undefined && x !== null && x !== '').join(' ');
-    return (DATA.title ? DATA.title + ' ' + hay : hay).toLowerCase();
-  }
-
-  function currentList() {
-    return state.tab === 'feed' ? feed : state.tab === 'album' ? albums : board;
-  }
-
-  function filtered() {
-    return currentList().filter((item) => {
-      if (state.year !== 'all' && itemYear(state.tab, item) !== state.year) return false;
-      if (state.query && haystack(state.tab, item).indexOf(state.query) < 0) return false;
-      return true;
-    });
-  }
-
-  function imgBox(src, alt) {
-    const wrap = h('div', 'img-wrap');
-    const ph = h('span', 'placeholder', src ? '图片缺失' : '暂无图片');
-    wrap.appendChild(ph);
-    if (src) {
-      const img = h('img');
-      img.alt = alt || '';
-      img.loading = 'lazy';
-      img.decoding = 'async';
-      img.addEventListener('error', function onError() {
-        img.removeEventListener('error', onError);
-        img.style.display = 'none';
-        ph.textContent = '图片缺失';
-        wrap.classList.add('is-missing');
-      });
-      img.src = src;
-      wrap.appendChild(img);
-    } else {
-      wrap.classList.add('is-missing');
-    }
-    return wrap;
-  }
-
-  function chips(values) {
-    const row = h('div', 'detail-chips');
-    values.filter((v) => v !== undefined && v !== null && v !== '').forEach((v) => {
-      row.appendChild(h('span', 'meta-chip', v));
-    });
-    return row;
-  }
-
-  function clickable(el, label, fn) {
-    el.tabIndex = 0;
-    el.setAttribute('role', 'button');
-    el.setAttribute('aria-label', label);
-    el.addEventListener('click', fn);
-    el.addEventListener('keydown', (ev) => {
-      if (ev.key === 'Enter' || ev.key === ' ') {
-        ev.preventDefault();
-        fn(ev);
-      }
-    });
+  function videoBox(v) {
+    var file = safeMedia(v && v.file);
+    if (!file) return null;
+    var el = document.createElement('video');
+    el.controls = true; el.preload = 'metadata'; el.playsInline = true;
+    var poster = safeMedia(v && v.poster);
+    if (poster) el.poster = poster;
+    var source = document.createElement('source');
+    source.src = file;
+    source.type = (v && v.mime) || (file.indexOf('.webm') > 0 ? 'video/webm' : 'video/mp4');
+    el.appendChild(source);
+    el.appendChild(h('span', 'meta', '当前浏览器不支持播放该视频'));
     return el;
   }
-
-  function detailHead(eyebrow, title) {
-    const head = h('div', 'detail-head');
-    head.appendChild(h('div', 'eyebrow', eyebrow));
-    const h2 = h('h2', 'modal-title', title);
-    h2.id = 'modal-title';
-    head.appendChild(h2);
-    return head;
+  function badge(item) {
+    var out = [];
+    if (item && item.completeness === 'partial') out.push({ text: '未完整', cls: 'badge' });
+    var issues = Array.isArray(item && item.issues) ? item.issues : [];
+    var warn = issues.filter(function (i) { return i && i.severity !== 'blocking'; }).length;
+    if (warn) out.push({ text: '提示 ' + warn, cls: 'badge' });
+    return out;
   }
-
-  function feedCard(item) {
-    const el = h('article', 'card feed-card');
-    const thumb = h('div', 'thumb');
-    thumb.appendChild(imgBox(feedThumb(item), '说说截图'));
-    el.appendChild(thumb);
-
-    const body = h('div', 'feed-body');
-    body.appendChild(h('p', 'feed-text', item.text || '（无正文）'));
-
-    const meta = h('div', 'meta-row');
-    const when = item.postedAtRaw || fmtTime(item.postedAt);
-    if (when) meta.appendChild(h('span', 'meta-chip', when));
-    if (item.device) meta.appendChild(h('span', 'meta-chip', item.device));
-    const comments = Array.isArray(item.comments) ? item.comments : [];
-    const commentCount = comments.length || (item.counts ? toInt(item.counts.comment) : 0) || 0;
-    if (commentCount) meta.appendChild(h('span', 'meta-chip', commentCount + ' 条评论'));
-    const likes = item.counts ? toInt(item.counts.like) : null;
-    if (likes) meta.appendChild(h('span', 'meta-chip', '赞 ' + likes));
-    body.appendChild(meta);
-    el.appendChild(body);
-
-    return clickable(el, '查看说说详情', () => openFeed(item));
+  function chips(parent, list) {
+    var row = h('div', 'chips');
+    list.forEach(function (x) {
+      if (x !== null && x !== undefined && x !== '') row.appendChild(h('span', null, x));
+    });
+    parent.appendChild(row);
   }
-
-  function albumCard(item) {
-    const el = h('article', 'card album-card');
-    const cover = h('div', 'album-cover');
-    cover.appendChild(imgBox(assetVal(item.assets && item.assets.cover), item.name || '相册封面'));
-    el.appendChild(cover);
-
-    const info = h('div', 'album-info');
-    info.appendChild(h('h3', 'album-name', item.name || '未命名相册'));
-    if (item.desc) info.appendChild(h('p', 'album-desc', item.desc));
-    const meta = h('div', 'meta-row');
-    const photoCount = toInt(item.photoCount);
-    meta.appendChild(h('span', 'meta-chip', (photoCount === null ? albumPhotos(item).length : photoCount) + ' 张照片'));
-    const when = fmtTime(item.createTime);
-    if (when) meta.appendChild(h('span', 'meta-chip', when));
-    info.appendChild(meta);
-    el.appendChild(info);
-
-    return clickable(el, '打开相册 ' + (item.name || ''), () => openAlbum(item));
-  }
-
-  function boardCard(item) {
-    const el = h('article', 'card board-card');
-    const thumb = h('div', 'thumb');
-    thumb.appendChild(imgBox(assetVal(item.assets && item.assets.card), '留言卡片'));
-    el.appendChild(thumb);
-
-    const body = h('div', 'feed-body');
-    const top = h('div', 'meta-row');
-    top.appendChild(h('span', 'board-author', item.author || '匿名'));
-    if (item.floor !== undefined && item.floor !== null && item.floor !== '') {
-      top.appendChild(h('span', 'meta-chip', '第 ' + item.floor + ' 楼'));
+  function commentsBlock(parent, item) {
+    var list = Array.isArray(item.comments) ? item.comments : [];
+    if (!list.length && item.commentsState !== 'partial') return;
+    var wrap = h('div', 'comments');
+    if (item.commentsState === 'partial') wrap.appendChild(h('div', 'badge', '评论可能不完整'));
+    function renderComment(c, box) {
+      var cm = c && typeof c === 'object' ? c : { text: c };
+      var row = h('div', 'comment');
+      row.appendChild(h('strong', null, cm.author || '匿名'));
+      row.appendChild(h('span', 'ctime', fmtTime(cm.time, cm.atRaw || cm.postedAtRaw || cm.postedAt)));
+      row.appendChild(h('div', 'text', cm.text || ''));
+      box.appendChild(row);
+      var replies = Array.isArray(cm.replies) ? cm.replies : [];
+      if (replies.length) {
+        var replyBox = h('div', 'reply');
+        replies.forEach(function (r) { renderComment(r, replyBox); });
+        box.appendChild(replyBox);
+      }
     }
-    const when = item.postedAtRaw || fmtTime(item.postedAt);
-    if (when) top.appendChild(h('span', 'meta-chip', when));
-    if (item.authorUin) top.appendChild(h('span', 'meta-chip', 'QQ ' + item.authorUin));
+    list.forEach(function (c) { renderComment(c, wrap); });
+    parent.appendChild(wrap);
+  }
+
+  function feedBody(root, item, detail) {
+    var a = item.assets || {};
+    var head = h('div', 'card');
+    if (!detail) head.classList.add('click');
+    var avatar = h('div', 'avatar', (item.author || '我').slice(0, 1));
+    head.appendChild(avatar);
+    var body = h('div', 'body');
+    var top = h('div');
+    top.appendChild(h('span', 'author', item.author || (item.uin ? 'QQ ' + item.uin : '我')));
+    badge(item).forEach(function (b) { top.appendChild(h('span', b.cls, b.text)); });
     body.appendChild(top);
-    body.appendChild(h('p', 'feed-text', item.text || '（无正文）'));
-    el.appendChild(body);
+    body.appendChild(h('div', 'text', item.text || '（无正文）'));
 
-    return clickable(el, '查看留言详情', () => openBoard(item));
+    var imgs = mediaList(a.images);
+    var vids = mediaList(a.videos);
+    var posters = mediaList(a.videoPosters);
+    if (imgs.length || vids.length || posters.length) {
+      var grid = h('div', 'photos');
+      imgs.forEach(function (src, i) { grid.appendChild(image(src, '配图 ' + (i + 1))); });
+      vids.forEach(function (file) {
+        var found = (Array.isArray(item.videos) ? item.videos : []).find(function (x) {
+          return safeMedia(x && x.file) === file;
+        }) || { file: file };
+        var box = h('figure');
+        var el = videoBox(found);
+        if (el) box.appendChild(el);
+        grid.appendChild(box);
+      });
+      posters.forEach(function (src, i) { grid.appendChild(image(src, '视频封面 ' + (i + 1))); });
+      body.appendChild(grid);
+    }
+
+    if (detail) {
+      var shot = safeMedia(a.detail) || safeMedia(a.card);
+      if (shot) {
+        var det = document.createElement('details');
+        var sum = document.createElement('summary');
+        sum.textContent = '原始截图';
+        var wrap = h('div', 'shot');
+        wrap.appendChild(image(shot, '说说原始截图'));
+        det.appendChild(sum);
+        det.appendChild(wrap);
+        body.appendChild(det);
+      }
+      commentsBlock(body, item);
+    }
+
+    var meta = [];
+    meta.push(fmtTime(item.postedTime, item.postedAt || item.postedAtRaw));
+    if (item.device) meta.push('来自 ' + item.device);
+    var cc = num(item.counts && item.counts.comment);
+    if (cc !== null || (item.comments || []).length) {
+      meta.push('评论 ' + ((item.comments || []).length || cc));
+    }
+    chips(body, meta);
+    head.appendChild(body);
+    if (!detail) {
+      head.addEventListener('click', function () {
+        location.hash = '#/feed/' + encodeURIComponent(item.feedId || item.id || '');
+        openRoute();
+      });
+    }
+    root.appendChild(head);
   }
 
-  function renderFeed(items) {
-    const grid = h('div', 'feed-list');
-    items.forEach((item) => grid.appendChild(feedCard(item)));
-    view.appendChild(grid);
+  function renderFeed(list) {
+    var wrap = h('div', 'list' + (state.mode === 'compact' ? ' compact' : ''));
+    list.forEach(function (item) {
+      if (state.mode !== 'compact') { feedBody(wrap, item, false); return; }
+      var card = h('div', 'card click');
+      var a = item.assets || {};
+      var thumb = safeMedia(a.card) || safeMedia(a.detail) || mediaList(a.images)[0];
+      if (thumb) card.appendChild(image(thumb, '缩略图', 'thumb'));
+      var body = h('div', 'body');
+      body.appendChild(h('div', 'text', item.text || '（无正文）'));
+      badge(item).forEach(function (b) { body.appendChild(h('span', b.cls, b.text)); });
+      chips(body, [fmtTime(item.postedTime, item.postedAt || item.postedAtRaw), item.device ? '来自 ' + item.device : null]);
+      card.appendChild(body);
+      card.addEventListener('click', function () {
+        location.hash = '#/feed/' + encodeURIComponent(item.feedId || item.id || '');
+        openRoute();
+      });
+      wrap.appendChild(card);
+    });
+    view.appendChild(wrap);
   }
 
-  function renderAlbums(items) {
-    const grid = h('div', 'album-grid');
-    items.forEach((item) => grid.appendChild(albumCard(item)));
-    view.appendChild(grid);
+  function albumCard(item, root) {
+    var a = item.assets || {};
+    var card = h('div', 'card click');
+    var thumb = safeMedia(a.cover) || mediaList(a.photos)[0];
+    if (thumb) card.appendChild(image(thumb, '相册封面', 'thumb'));
+    var body = h('div', 'body');
+    body.appendChild(h('div', 'author', item.name || '未命名相册'));
+    var pc = num(item.photoCount);
+    var vids = (a.videos || []).length;
+    chips(body, [
+      (pc === null ? mediaList(a.photos).length : pc) + ' 张',
+      vids ? vids + ' 个视频' : null,
+      fmtTime(item.createTimeInfo, item.createTime),
+      item.desc || null,
+    ]);
+    badge(item).forEach(function (b) { body.appendChild(h('span', b.cls, b.text)); });
+    card.appendChild(body);
+    card.addEventListener('click', function () {
+      location.hash = '#/album/' + encodeURIComponent(item.albumId || '');
+      openRoute();
+    });
+    root.appendChild(card);
+  }
+  function renderAlbums(list) {
+    var wrap = h('div', 'list' + (state.mode === 'compact' ? ' compact' : ''));
+    list.forEach(function (it) { albumCard(it, wrap); });
+    view.appendChild(wrap);
   }
 
-  function renderBoard(items) {
-    const list = h('div', 'board-list');
-    items.forEach((item) => list.appendChild(boardCard(item)));
-    view.appendChild(list);
+  function renderBoard(list) {
+    var wrap = h('div', 'list' + (state.mode === 'compact' ? ' compact' : ''));
+    list.forEach(function (it) {
+      var card = h('div', 'card click');
+      var shot = safeMedia(it.assets && it.assets.card);
+      if (shot) card.appendChild(image(shot, '留言卡片', 'thumb'));
+      var body = h('div', 'body');
+      body.appendChild(h('div', 'author', it.author || '匿名'));
+      body.appendChild(h('div', 'text', it.text || '（无文字）'));
+      badge(it).forEach(function (b) { body.appendChild(h('span', b.cls, b.text)); });
+      chips(body, [fmtTime(it.postedTime, it.postedAt || it.postedAtRaw), it.floor ? '第 ' + it.floor + ' 楼' : null]);
+      card.appendChild(body);
+      card.addEventListener('click', function () {
+        location.hash = '#/board/' + encodeURIComponent(it.commentId || it.id || '');
+        openRoute();
+      });
+      wrap.appendChild(card);
+    });
+    view.appendChild(wrap);
   }
 
+  function yearOf(item) {
+    var t = (item && (item.postedAt || item.createTime || '')) || '';
+    var m = /^(\d{4})/.exec(String(t));
+    return m ? m[1] : '';
+  }
+  function current() { return state.tab === 'feed' ? feed : state.tab === 'album' ? albums : board; }
+  function filtered() {
+    return current().filter(function (it) {
+      if (state.year !== 'all' && yearOf(it) !== state.year) return false;
+      if (!state.query) return true;
+      return JSON.stringify(it).toLowerCase().indexOf(state.query) >= 0;
+    });
+  }
   function render() {
     clear(view);
     view.setAttribute('aria-labelledby', 'tab-' + state.tab);
-    const items = filtered();
-    if (!items.length) {
-      const labels = { feed: '说说', album: '相册', board: '留言' };
-      const hasFilter = Boolean(state.query) || state.year !== 'all';
-      const empty = h('div', 'empty');
-      empty.appendChild(h('strong', null, hasFilter ? '没有找到匹配的内容' : '还没有存档的' + labels[state.tab]));
-      empty.appendChild(h('p', null, hasFilter ? '试试更换关键词或年份。' : '完成一次存档后，内容会出现在这里。'));
-      view.appendChild(empty);
-      return;
-    }
-    if (state.tab === 'feed') renderFeed(items);
-    else if (state.tab === 'album') renderAlbums(items);
-    else renderBoard(items);
-  }
-
-  function lockBody(on) {
-    document.body.classList.toggle('locked', on);
+    var list = filtered();
+    if (!list.length) { view.appendChild(h('div', 'empty', '没有找到内容')); return; }
+    if (state.tab === 'feed') renderFeed(list);
+    else if (state.tab === 'album') renderAlbums(list);
+    else renderBoard(list);
   }
 
   function openModal(build) {
-    clear(modalBody);
-    build(modalBody);
+    clear(sheet);
+    build(sheet);
     modal.hidden = false;
-    lockBody(true);
-    try { modalClose.focus({ preventScroll: true }); } catch (_) { modalClose.focus(); }
+    document.body.style.overflow = 'hidden';
   }
-
   function closeModal() {
-    if (modal.hidden) return;
     modal.hidden = true;
-    clear(modalBody);
-    if (lightbox.hidden) lockBody(false);
+    clear(sheet);
+    document.body.style.overflow = '';
+    if (location.hash) history.replaceState(null, '', location.pathname + location.search);
   }
-
+  function sheetHead(root, text) {
+    var head = h('div', 'sheet-head');
+    head.appendChild(h('strong', null, text));
+    var close = h('button', 'close', '×');
+    close.setAttribute('aria-label', '关闭');
+    close.addEventListener('click', closeModal);
+    head.appendChild(close);
+    root.appendChild(head);
+  }
   function openFeed(item) {
-    openModal((root) => {
-      const a = item.assets || {};
-      const main = assetVal(a.detail) || assetVal(a.card) || null;
-      const images = feedImages(item);
-      const lb = [];
-      if (main) lb.push({ src: main, alt: '说说截图' });
-      images.forEach((src, i) => lb.push({ src: src, alt: '配图 ' + (i + 1) }));
-
-      const when = item.postedAtRaw || fmtTime(item.postedAt);
-      root.appendChild(detailHead('说说', '说说详情'));
-      const counts = item.counts || {};
-      const like = toInt(counts.like);
-      const commentCount = toInt(counts.comment);
-      const viewCount = toInt(counts.view);
-      const commentLen = Array.isArray(item.comments) ? item.comments.length : 0;
-      root.appendChild(chips([
-        when,
-        item.device ? '来自 ' + item.device : null,
-        like !== null ? '赞 ' + like : null,
-        (commentLen || commentCount) ? '评论 ' + (commentLen || commentCount) : null,
-        viewCount !== null ? '浏览 ' + viewCount : null,
-        item.privacy ? '可见范围：' + item.privacy : null,
-      ]));
-
-      if (main) {
-        const shot = h('div', 'detail-shot');
-        shot.appendChild(imgBox(main, '说说截图'));
-        clickable(shot, '查看大图', () => openLightbox(lb, 0));
-        root.appendChild(shot);
-      }
-
-      root.appendChild(h('div', 'detail-text', item.text || '（无正文）'));
-
-      if (images.length) {
-        root.appendChild(h('h3', 'section-title', '配图 ' + images.length));
-        const gallery = h('div', 'gallery');
-        images.forEach((src, i) => {
-          const cell = h('div', 'gallery-item');
-          cell.appendChild(imgBox(src, '配图 ' + (i + 1)));
-          clickable(cell, '查看配图 ' + (i + 1), () => openLightbox(lb, i + (main ? 1 : 0)));
-          gallery.appendChild(cell);
-        });
-        root.appendChild(gallery);
-      }
-
-      const comments = Array.isArray(item.comments) ? item.comments : [];
-      if (comments.length) {
-        root.appendChild(h('h3', 'section-title', '评论 ' + comments.length));
-        const list = h('div', 'comment-list');
-        comments.forEach((c) => {
-          const cm = c && typeof c === 'object' ? c : { text: c };
-          const row = h('div', 'comment');
-          const top = h('div', 'comment-top');
-          top.appendChild(h('span', 'comment-author', cm.author || '匿名'));
-          const ct = cm.atRaw || cm.postedAtRaw || cm.postedAt || cm.at || cm.time;
-          if (ct) top.appendChild(h('span', 'comment-time', ct));
-          row.appendChild(top);
-          row.appendChild(h('div', 'comment-text', cm.text || ''));
-          list.appendChild(row);
-        });
-        root.appendChild(list);
-      }
+    openModal(function (root) {
+      sheetHead(root, '说说详情');
+      feedBody(root, item, true);
     });
   }
-
   function openAlbum(item) {
-    openModal((root) => {
-      const photos = albumPhotos(item);
-      const cover = assetVal(item.assets && item.assets.cover);
-      let entries;
-      if (photos.length) {
-        entries = photos.map((src, i) => ({ src: src, alt: '照片 ' + (i + 1) }));
-      } else if (cover) {
-        entries = [{ src: cover, alt: '相册封面' }];
-      } else {
-        entries = [];
-      }
-      const photoCount = toInt(item.photoCount);
-      const when = fmtTime(item.createTime);
-      root.appendChild(detailHead('相册', item.name || '未命名相册'));
-      root.appendChild(chips([
-        (photoCount === null ? photos.length : photoCount) + ' 张照片',
-        when,
-        item.lastUpload ? '最近上传 ' + fmtTime(item.lastUpload) : null,
-      ]));
-      if (item.desc) root.appendChild(h('p', 'detail-text', item.desc));
-      if (!entries.length) {
-        root.appendChild(h('div', 'empty compact', '这个相册没有保存照片'));
-        return;
-      }
-      const grid = h('div', 'photo-grid');
-      entries.forEach((entry, i) => {
-        const cell = h('div', 'photo-item');
-        cell.appendChild(imgBox(entry.src, entry.alt));
-        clickable(cell, '查看' + entry.alt, () => openLightbox(entries, i));
-        grid.appendChild(cell);
-      });
+    openModal(function (root) {
+      sheetHead(root, item.name || '相册');
+      var a = item.assets || {};
+      badge(item).forEach(function (b) { root.appendChild(h('span', b.cls, b.text)); });
+      chips(root, [
+        (num(item.photoCount) !== null ? item.photoCount : mediaList(a.photos).length) + ' 张照片',
+        fmtTime(item.createTimeInfo, item.createTime),
+        item.desc || null,
+      ]);
+      var grid = h('div', 'photos');
+      mediaList(a.photos).forEach(function (src, i) { grid.appendChild(image(src, '照片 ' + (i + 1))); });
       root.appendChild(grid);
-    });
-  }
-
-  function openBoard(item) {
-    openModal((root) => {
-      const card = assetVal(item.assets && item.assets.card);
-      const when = item.postedAtRaw || fmtTime(item.postedAt);
-      root.appendChild(detailHead('留言板', (item.author || '匿名') + ' 的留言'));
-      root.appendChild(chips([
-        when,
-        (item.floor !== undefined && item.floor !== null && item.floor !== '') ? '第 ' + item.floor + ' 楼' : null,
-        item.authorUin ? 'QQ ' + item.authorUin : null,
-      ]));
-      if (card) {
-        const shot = h('div', 'detail-shot');
-        shot.appendChild(imgBox(card, '留言卡片'));
-        clickable(shot, '查看大图', () => openLightbox([{ src: card, alt: '留言卡片' }], 0));
-        root.appendChild(shot);
+      var assetsV = Array.isArray(a.videos) ? a.videos : [];
+      var metaV = Array.isArray(item.videos) ? item.videos : [];
+      (assetsV.length ? assetsV : metaV).forEach(function (v) {
+        var el = videoBox(v);
+        if (!el) return;
+        var fig = h('div');
+        fig.appendChild(el);
+        root.appendChild(fig);
+      });
+      var posters = mediaList(a.videoPosters);
+      if (posters.length) {
+        var pg = h('div', 'photos');
+        posters.forEach(function (src, i) { pg.appendChild(image(src, '视频封面 ' + (i + 1))); });
+        root.appendChild(pg);
       }
-      root.appendChild(h('div', 'detail-text', item.text || '（无正文）'));
     });
   }
-
-  function openLightbox(items, index) {
-    const list = (items || []).filter((x) => x && x.src);
-    if (!list.length) return;
-    lbItems = list;
-    lbIndex = Math.max(0, Math.min(Number(index) || 0, list.length - 1));
-    lightbox.hidden = false;
-    lockBody(true);
-    showLightbox();
-  }
-
-  function showLightbox() {
-    const item = lbItems[lbIndex];
-    if (!item) { closeLightbox(); return; }
-    clear(lbContent);
-    const img = h('img', 'lb-img');
-    img.alt = item.alt || '';
-    img.addEventListener('error', () => {
-      if (!lbContent.contains(img)) return;
-      const miss = h('div', 'lb-missing', '图片缺失或无法显示');
-      clear(lbContent);
-      lbContent.appendChild(miss);
+  function openBoard(item) {
+    openModal(function (root) {
+      sheetHead(root, item.author || '留言');
+      chips(root, [fmtTime(item.postedTime, item.postedAt || item.postedAtRaw), item.floor ? '第 ' + item.floor + ' 楼' : null]);
+      var shot = safeMedia(item.assets && item.assets.card);
+      if (shot) {
+        var box = h('div', 'shot');
+        box.appendChild(image(shot, '留言卡片'));
+        root.appendChild(box);
+      }
+      root.appendChild(h('div', 'text', item.text || '（无文字）'));
     });
-    img.src = item.src;
-    lbContent.appendChild(img);
-    lbCount.textContent = (lbIndex + 1) + ' / ' + lbItems.length;
-    const multi = lbItems.length > 1;
-    $('lb-prev').hidden = !multi;
-    $('lb-next').hidden = !multi;
-    $('lb-prev').disabled = !multi;
-    $('lb-next').disabled = !multi;
   }
-
-  function closeLightbox() {
-    if (lightbox.hidden) return;
-    lightbox.hidden = true;
-    clear(lbContent);
-    lbItems = [];
-    lbIndex = 0;
-    if (modal.hidden) lockBody(false);
+  function openLightbox(src) {
+    clear(lb);
+    var img = h('img');
+    img.src = src; img.alt = '';
+    lb.appendChild(img);
+    var close = h('button', 'lb-close', '×');
+    close.setAttribute('aria-label', '关闭');
+    close.addEventListener('click', function () { lb.hidden = true; clear(lb); });
+    lb.appendChild(close);
+    lb.hidden = false;
   }
-
-  function stepLightbox(delta) {
-    if (lbItems.length < 2) return;
-    lbIndex = (lbIndex + delta + lbItems.length) % lbItems.length;
-    showLightbox();
+  function openRoute() {
+    var parts = String(location.hash || '').replace(/^#\/?/, '').split('/');
+    if (parts.length < 2) { closeModal(); return; }
+    var kind = parts[0];
+    var id = decodeURIComponent(parts.slice(1).join('/'));
+    if (kind === 'feed') {
+      var f = feed.find(function (x) { return String(x.feedId || x.id) === id; });
+      if (f) return openFeed(f);
+    }
+    if (kind === 'album') {
+      var a = albums.find(function (x) { return String(x.albumId) === id; });
+      if (a) return openAlbum(a);
+    }
+    if (kind === 'board') {
+      var b = board.find(function (x) { return String(x.commentId || x.id) === id; });
+      if (b) return openBoard(b);
+    }
   }
-
   function buildYearOptions() {
-    const set = {};
-    feed.forEach((item) => { const y = itemYear('feed', item); if (y) set[y] = true; });
-    albums.forEach((item) => { const y = itemYear('album', item); if (y) set[y] = true; });
-    board.forEach((item) => { const y = itemYear('board', item); if (y) set[y] = true; });
-    const years = Object.keys(set).sort().reverse();
-    clear(yearSelect);
-    const all = h('option', null, '全部年份');
+    var set = {};
+    feed.concat(albums, board).forEach(function (it) { var y = yearOf(it); if (y) set[y] = true; });
+    clear(yearSel);
+    var all = h('option', null, '全部年份');
     all.value = 'all';
-    yearSelect.appendChild(all);
-    years.forEach((y) => {
-      const opt = h('option', null, y + ' 年');
-      opt.value = y;
-      yearSelect.appendChild(opt);
+    yearSel.appendChild(all);
+    Object.keys(set).sort().reverse().forEach(function (y) {
+      var o = h('option', null, y + ' 年');
+      o.value = y;
+      yearSel.appendChild(o);
     });
-    yearSelect.value = 'all';
   }
 
-  tabs.forEach((tab) => {
-    tab.addEventListener('click', () => {
-      const next = tab.getAttribute('data-tab');
-      if (!next || next === state.tab) return;
-      state.tab = next;
-      tabs.forEach((t) => t.setAttribute('aria-selected', t === tab ? 'true' : 'false'));
+  Array.prototype.forEach.call(document.querySelectorAll('[data-tab]'), function (btn) {
+    btn.addEventListener('click', function () {
+      state.tab = btn.getAttribute('data-tab');
+      Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (b) {
+        b.setAttribute('aria-selected', b === btn ? 'true' : 'false');
+      });
       render();
     });
   });
-
-  qInput.addEventListener('input', () => {
-    state.query = qInput.value.trim().toLowerCase();
-    render();
+  Array.prototype.forEach.call(document.querySelectorAll('[data-mode]'), function (btn) {
+    btn.addEventListener('click', function () {
+      state.mode = btn.getAttribute('data-mode');
+      Array.prototype.forEach.call(document.querySelectorAll('.mode-btn'), function (b) {
+        b.setAttribute('aria-pressed', b === btn ? 'true' : 'false');
+      });
+      render();
+    });
   });
-
-  yearSelect.addEventListener('change', () => {
-    state.year = yearSelect.value || 'all';
-    render();
+  q.addEventListener('input', function () { state.query = q.value.trim().toLowerCase(); render(); });
+  yearSel.addEventListener('change', function () { state.year = yearSel.value || 'all'; render(); });
+  modal.addEventListener('click', function (e) { if (e.target === modal) closeModal(); });
+  lb.addEventListener('click', function (e) { if (e.target === lb) { lb.hidden = true; clear(lb); } });
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape') return;
+    if (!lb.hidden) { lb.hidden = true; clear(lb); }
+    else if (!modal.hidden) closeModal();
   });
-
-  modalClose.addEventListener('click', closeModal);
-  modal.addEventListener('click', (ev) => { if (ev.target === modal) closeModal(); });
-
-  $('lb-close').addEventListener('click', closeLightbox);
-  $('lb-prev').addEventListener('click', () => stepLightbox(-1));
-  $('lb-next').addEventListener('click', () => stepLightbox(1));
-  lightbox.addEventListener('click', (ev) => {
-    if (ev.target === lightbox || ev.target.classList.contains('lb-stage')) closeLightbox();
-  });
-
-  document.addEventListener('keydown', (ev) => {
-    if (!lightbox.hidden) {
-      if (ev.key === 'Escape') { ev.preventDefault(); closeLightbox(); }
-      else if (ev.key === 'ArrowLeft') { ev.preventDefault(); stepLightbox(-1); }
-      else if (ev.key === 'ArrowRight') { ev.preventDefault(); stepLightbox(1); }
-      return;
-    }
-    if (!modal.hidden && ev.key === 'Escape') {
-      ev.preventDefault();
-      closeModal();
-    }
-  });
+  window.addEventListener('hashchange', openRoute);
 
   buildYearOptions();
   render();
+  openRoute();
 }
 
 function renderViewerHtml(data) {
   const d = data && typeof data === 'object' && !Array.isArray(data) ? data : {};
   const title = d.title || '我的 QQ 空间存档';
-  const counts = d.counts && typeof d.counts === 'object' ? d.counts : {};
-  const feedCount = countOf(counts.feed, Array.isArray(d.feed) ? d.feed.length : 0);
-  const albumCount = countOf(counts.album, Array.isArray(d.albums) ? d.albums.length : 0);
-  const boardCount = countOf(counts.board, Array.isArray(d.board) ? d.board.length : 0);
+  const counts = d.counts || {};
+  const feedCount = count(counts.feed, Array.isArray(d.feed) ? d.feed.length : 0);
+  const albumCount = count(counts.album, Array.isArray(d.albums) ? d.albums.length : 0);
+  const boardCount = count(counts.board, Array.isArray(d.board) ? d.board.length : 0);
   const uin = d.account && d.account.uin != null && d.account.uin !== '' ? String(d.account.uin) : null;
-  const generated = fmtWhen(d.generatedAt);
-  const json = JSON.stringify(d)
-    .replace(/</g, '\\u003c')
-    .replace(/\u2028/g, '\\u2028')
-    .replace(/\u2029/g, '\\u2029');
-
   return `<!doctype html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light dark">
-<title>${esc(title)}</title>
-<style>${CSS}</style>
-</head>
-<body>
-<main class="page">
-  <header class="hero">
-    <div class="eyebrow">QQ空间 · 离线存档</div>
-    <h1>${esc(title)}</h1>
-    <div class="hero-meta">
-      <span>账号：${esc(uin || '未记录')}</span>
-      <span>生成时间：${esc(generated || '未知')}</span>
-      <span>离线可用 · 无需联网</span>
-    </div>
-    <div class="hero-stats">
-      <span class="stat"><b>${feedCount}</b>条说说</span>
-      <span class="stat"><b>${albumCount}</b>个相册</span>
-      <span class="stat"><b>${boardCount}</b>条留言</span>
-    </div>
-  </header>
-
-  <section class="toolbar" aria-label="筛选与切换">
-    <div class="tabs" role="tablist" aria-label="内容分类">
-      <button class="tab" type="button" role="tab" id="tab-feed" data-tab="feed" aria-selected="true" aria-controls="view">说说<span class="tab-count">${feedCount}</span></button>
-      <button class="tab" type="button" role="tab" id="tab-album" data-tab="album" aria-selected="false" aria-controls="view">相册<span class="tab-count">${albumCount}</span></button>
-      <button class="tab" type="button" role="tab" id="tab-board" data-tab="board" aria-selected="false" aria-controls="view">留言板<span class="tab-count">${boardCount}</span></button>
-    </div>
-    <div class="filters">
-      <input class="search-input" id="q" type="search" placeholder="搜索正文、评论、设备、作者、相册、留言" aria-label="搜索内容" autocomplete="off">
-      <select class="year-select" id="year" aria-label="按年份筛选"><option value="all">全部年份</option></select>
-    </div>
-  </section>
-
-  <section id="view" role="tabpanel" aria-labelledby="tab-feed"></section>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>${esc(title)}</title><style>${CSS}</style></head>
+<body><main class="page">
+<header class="top"><div><h1>${esc(title)}</h1><div class="meta">${uin ? '账号：' + esc(uin) + ' · ' : ''}离线可用 · 无需联网</div></div>
+<div class="tabs" role="tablist">
+<button class="tab" type="button" role="tab" id="tab-feed" data-tab="feed" aria-selected="true" aria-controls="view">说说 ${feedCount}</button>
+<button class="tab" type="button" role="tab" id="tab-album" data-tab="album" aria-selected="false" aria-controls="view">相册 ${albumCount}</button>
+<button class="tab" type="button" role="tab" id="tab-board" data-tab="board" aria-selected="false" aria-controls="view">留言板 ${boardCount}</button>
+</div></header>
+<section class="toolbar"><button class="mode-btn" type="button" data-mode="stream" aria-pressed="true">空间信息流</button><button class="mode-btn" type="button" data-mode="compact" aria-pressed="false">简洁档案</button>
+<input class="search" id="q" type="search" placeholder="搜索正文 / 设备 / 评论 / 相册 / 留言" autocomplete="off"><select class="year" id="year" aria-label="按年份筛选"></select></section>
+<section id="view" role="tabpanel" aria-labelledby="tab-feed"></section>
 </main>
-
-<div class="overlay" id="modal" hidden>
-  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
-    <button class="icon-btn modal-close" id="modal-close" type="button" aria-label="关闭详情">×</button>
-    <div id="modal-body"></div>
-  </div>
-</div>
-
-<div class="lightbox" id="lightbox" hidden role="dialog" aria-modal="true" aria-label="图片预览">
-  <button class="lb-btn lb-close" id="lb-close" type="button" aria-label="关闭图片预览">×</button>
-  <button class="lb-btn lb-prev" id="lb-prev" type="button" aria-label="上一张">‹</button>
-  <button class="lb-btn lb-next" id="lb-next" type="button" aria-label="下一张">›</button>
-  <div class="lb-stage"><div class="lb-content" id="lb-content"></div></div>
-  <div class="lb-count" id="lb-count"></div>
-</div>
-
-<script>window.__QZ_DATA__ = ${json};</script>
-<script>(${viewerRuntime.toString()})();</script>
-</body>
-</html>
-`;
+<div class="overlay" id="modal" hidden><div class="sheet" id="sheet" role="dialog" aria-modal="true"></div></div>
+<div class="lightbox" id="lightbox" hidden role="dialog" aria-modal="true" aria-label="图片预览"></div>
+<script type="application/json" id="qz-data">${safeJson(d)}</script>
+<script>(${runtime.toString()})();</script>
+</body></html>`;
 }
 
-module.exports = { renderViewerHtml, esc };
+module.exports = { renderViewerHtml };

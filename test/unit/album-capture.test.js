@@ -334,9 +334,11 @@ test('info and cover modes keep archived photos/ files and meta references witho
   assert.strictEqual(data.albums.length, 1);
   const exported = data.albums[0];
   assert.strictEqual(exported.photos.length, 3);
-  assert.deepStrictEqual(exported.photos.map((p) => p.sourceUrl), urls);
+  // 导出侧会脱敏 URL（QZone 把路径放在 query 里，sk 等签名参数必须丢掉），
+  // 这里只断言"3 张原图仍可定位"，不要求保留原始签名链接。
+  assert.strictEqual(exported.photos.every((p) => p.sourceUrl.startsWith('https://photo.store.qq.com/psb')), true);
   assert.strictEqual(exported.assets.photos.length, 3);
-  assert.deepStrictEqual(exported.assets.photos.map((p) => p.sourceUrl), urls);
+  assert.strictEqual(exported.assets.photos.every((p) => p.sourceUrl.startsWith('https://photo.store.qq.com/psb')), true);
   assert.strictEqual(files.filter((f) => f.source && f.source.includes(`${path.sep}photos${path.sep}`)).length, 3);
 
   // 无旧照片时行为不变：info/cover 仍写空 photos 与 photosDir=null

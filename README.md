@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/FiveDogs9152/QZoneScreenshot-qzonecanthistory/releases/latest"><img src="https://img.shields.io/badge/release-v0.2.0-brightgreen?style=flat-square" alt="release"></a>
+  <a href="https://github.com/FiveDogs9152/QZoneScreenshot-qzonecanthistory/releases/latest"><img src="https://img.shields.io/badge/release-v0.3.1-brightgreen?style=flat-square" alt="release"></a>
   <a href="https://github.com/FiveDogs9152/QZoneScreenshot-qzonecanthistory/actions/workflows/ci.yml"><img src="https://img.shields.io/badge/CI-passing-brightgreen?style=flat-square" alt="CI"></a>
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4?style=flat-square&logo=windows" alt="platform">
   <img src="https://img.shields.io/badge/Node.js-%3E%3D24-339933?style=flat-square&logo=nodedotjs" alt="node">
@@ -21,8 +21,8 @@
 把**登录的** QQ 空间里的说说、相册、留言板，通过本机 Google Chrome 打开桌面网页版逐页截图并提取文字，存在本机，并导出成可离线浏览的成品。
 
 - 纯本地运行：Node.js（>= 24）+ `playwright-core`，驱动系统已安装的 Google Chrome。
-- 只读：不发布、不修改、不删除、不点赞评论，不调用 QQ 空间私有接口。
-- 不下载视频；只保存页面可见的文字与图片（截图 / 配图 / 相册原图）。
+- 只读：不发布、不修改、不删除、不点赞评论；登录态下只读调用 QQ 空间同源说说 JSON 接口补全精确时间、完整正文与评论，不发送写操作。接口暂不可用时保留浏览器页面采集降级并给出警告。
+- 保存页面可见的文字与图片（截图 / 配图 / 相册原图），以及能直链下载的相册视频与说说视频封面；`blob:`/MSE/HLS/DASH 这类流媒体无法下载，会记为 `media_unsupported`。
 - 只面向自己账号的空间；不抓他人空间，不提供多账号。
 
 > **第一次使用？** 直接下载 [Releases](https://github.com/FiveDogs9152/QZoneScreenshot-qzonecanthistory/releases/latest) 里的 Windows 绿色包，解压后双击 `启动.bat`，不用安装 Node、不用手写配置。
@@ -45,7 +45,7 @@
 - **WebUI 9 页**：仪表盘、登录、开始存档、任务、浏览存档、导出、设置、历史与日志、帮助。
 - **CLI**：`web` / `login` / `logout` / `run` / `export` / `help` / `--version`，与 WebUI 共用同一套核心逻辑。
 - **自动识别 QQ 号**：扫码登录成功后从登录态自动提取 QQ 号并写入设置，首次使用**不需要手填**。
-- **说说存档**：列表滚动 + 分页收集，逐条保存卡片截图、详情页截图、正文、配图、评论、点赞/评论数、设备/可见性等元数据。
+- **说说存档**：优先用只读接口翻完列表与详情元数据（精确到秒的发帖/评论时间、换行正文、完整评论与嵌套回复），逐条保存卡片截图、详情页截图、配图、点赞/评论数、设备/可见性等元数据。
 - **相册存档**：相册资料、封面；默认（`full`）再逐页提取并下载**全部原图**，可选仅封面（`cover`）或仅信息（`info`）。
 - **留言板存档**：每条留言卡片截图 + 文字/作者/楼层/时间等元数据。
 - **三种采集模式**：`incremental` 增量存档（跳过已完整存档项）、`fresh` 重新采集全部、`detail` 只补说说详情。
@@ -66,7 +66,7 @@
 ### 下载绿色版（推荐，零配置）
 
 1. 打开 [最新 Release](https://github.com/FiveDogs9152/QZoneScreenshot-qzonecanthistory/releases/latest)。
-2. 下载 `qzshot-v0.2.0-win-x64.zip`（同页提供 `SHA256SUMS.txt` 供校验）。
+2. 下载 `qzshot-v0.3.1-win-x64.zip`（同页提供 `SHA256SUMS.txt` 供校验）。
 3. 解压整个 `qzshot` 文件夹到任意位置（不要只拖出 `启动.bat`）。
 4. 双击 **`启动.bat`**：会打开控制台窗口并自动打开浏览器进入本地 WebUI。
 5. 首次在「登录」页点「扫码登录」，用手机 QQ 扫弹出的 Chrome 窗口里的二维码。
@@ -256,16 +256,19 @@ qzshot --version | -v
 - `web --token` 可自定义访问令牌（仅本次进程有效）；`--port 0` 为随机端口。
 - `login --ephemeral` 使用临时会话扫码，不保存 cookies 与账号信息。
 
-退出码（`src/cli.js` 的 `describeError`）：
+退出码（`src/core/exit-code.js` 统一派生，按优先级首项命中即用）：
 
 | 退出码 | 含义 |
 | --- | --- |
-| `0` | 成功 |
-| `10` | 登录超时（`session/login.js`） |
-| `20` | 说说列表 0 命中，页面结构可能改版（`collect/feed.js`） |
-| `30` | 浏览器/Chrome 关闭或启动异常、连续失败达到上限（`capture.js` 连续失败 5 次） |
-| `40` | 参数/未知命令/非法取值/没有可导出的存档等 |
-| `130` | 任务停止/取消（`Ctrl+C` 或 WebUI 停止） |
+| `0` | 全部已选分区完整，导出成功或未要求导出 |
+| `10` | 需要重新登录（登录超时、登录态失效） |
+| `20` | 页面结构异常导致已选阶段停止（含说说列表 0 命中） |
+| `21` | 有未完整项，或某个导出格式被跳过（如单文件媒体超限） |
+| `30` | 访问被阻断（WAF 冷却耗尽）、浏览器关闭或连续失败达到上限 |
+| `40` | 本地错误、参数/未知命令/非法取值、导出失败、没有可导出的存档 |
+| `130` | 用户停止/取消（`Ctrl+C` 或 WebUI 停止） |
+
+优先级：`130 > 40 > 10 > 30 > 20 > 21 > 0`。采集未完整但导出失败报 `40`；采集未完整而导出成功报 `21`。
 
 示例：
 
@@ -503,7 +506,7 @@ dist/qzshot/
 
 ### 已知限制
 
-- 仅只读存档；仅桌面网页版 QQ 空间；不下载视频。
+- 仅只读存档；仅桌面网页版 QQ 空间。相册视频与说说视频封面可下载，流媒体（`blob:`/MSE/HLS/DASH）不能。
 - 选择器与相册原图依赖运行期真实页面结构，改版后可能漏抓/失败（会记录警告，不会伪造数据）。
 - 不提供 Docker、定时任务、多账号、云同步；导出仅 `zip` / `single` / `json`。
 - 前端未做真实浏览器自动化 e2e（当前环境限制）。
@@ -538,5 +541,5 @@ dist/qzshot/
 npm test
 node test/ui-smoke.js
 npm run dist
-# 将 dist/qzshot 压缩为 dist/qzshot-v0.2.0-win-x64.zip，并生成 SHA256SUMS.txt
+# 将 dist/qzshot 压缩为 dist/qzshot-v0.3.1-win-x64.zip，并生成 SHA256SUMS.txt
 ```

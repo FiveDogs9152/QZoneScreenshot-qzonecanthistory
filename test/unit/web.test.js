@@ -737,7 +737,7 @@ test('GET /api/archive: assets 映射为 /api/media URL，可回取合成 PNG，
   const r = await reqJson(s.base, 'GET', '/api/archive', { token: 't' });
   assert.strictEqual(r.status, 200);
   const { data } = r.json;
-  assert.strictEqual(data.schema, 1);
+  assert.strictEqual(data.schema, 2);
   assert.deepStrictEqual(data.counts, { feed: 1, album: 1, board: 1 });
   assert.strictEqual(data.feed.length, 1);
   assert.strictEqual(data.albums.length, 1);
@@ -909,7 +909,13 @@ test('空存档：status/archive/history 不报错；导出任务 error 且中�
 // ---------------------------------------------------------------------------
 
 test('GET /api/status 登录态与 POST /api/logout（仅本地合成 cookie 文件）', async (t) => {
-  const s = await setup(t);
+  const fx = makeFixture(t);
+  const srv = await listenServer(t, fx.runtime, fx.outRoot, {
+    verifySession: async ({ runtimeDir }) => ({
+      valid: fs.existsSync(path.join(runtimeDir, 'cookies.json')), uin: '123456',
+    }),
+  });
+  const s = { ...fx, ...srv };
   let r = await reqJson(s.base, 'GET', '/api/status', { token: 't' });
   assert.strictEqual(r.json.loggedIn, false);
   assert.strictEqual(r.json.hasCookies, false);
@@ -920,6 +926,7 @@ test('GET /api/status 登录态与 POST /api/logout（仅本地合成 cookie 文
   r = await reqJson(s.base, 'GET', '/api/status', { token: 't' });
   assert.strictEqual(r.json.loggedIn, true);
   assert.strictEqual(r.json.hasCookies, true);
+  assert.strictEqual(r.json.sessionState, 'valid');
   assert.strictEqual(r.json.account.uin, '123456');
   // 设置保存/读取保留 account
   r = await reqJson(s.base, 'POST', '/api/settings', { token: 't', body: { albumMode: 'cover' } });

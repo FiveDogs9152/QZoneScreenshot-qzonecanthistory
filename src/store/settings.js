@@ -12,6 +12,15 @@ const DEFAULTS = {
   slow: 1,
   exportFormats: ['zip'],
   autoExport: true,
+  recovery: {
+    maxAttempts: 3,
+    backoffMs: [2000, 6000],
+    jitterRatio: 0.2,
+    cooldownsSec: [30, 120, 300],
+    maxGlobalCooldowns: 3,
+    consecutiveFailureLimit: 5,
+  },
+  export: { singleMaxMediaMB: 200 },
 };
 
 function file(runtimeDir = RUNTIME_DIR) {
@@ -37,6 +46,9 @@ function normalize(input) {
   s.exportFormats = normalizeFormats(s.exportFormats);
   s.autoExport = s.autoExport !== false;
   s.outputDir = (typeof s.outputDir === 'string' && s.outputDir.trim()) ? s.outputDir.trim() : null;
+  // recovery/export 是嵌套对象：浅合并会让旧用户设置整体丢失默认键，必须逐层合并。
+  s.recovery = { ...DEFAULTS.recovery, ...(src.recovery && typeof src.recovery === 'object' ? src.recovery : {}) };
+  s.export = { ...DEFAULTS.export, ...(src.export && typeof src.export === 'object' ? src.export : {}) };
   return s;
 }
 

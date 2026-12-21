@@ -159,6 +159,13 @@
     return '';
   }
 
+  // 规格 §7.4：时间缺失时统一显示“时间未知”，与单文件查看器保持一致。
+  function whenOrUnknown(when, raw) {
+    if (when) return when;
+    if (raw !== null && raw !== undefined && raw !== '') return String(raw);
+    return '时间未知';
+  }
+
   function humanSize(bytes) {
     const n = Number(bytes);
     if (!Number.isFinite(n) || n < 0) return '—';
@@ -195,6 +202,40 @@
       '<img src="' + esc(url) + '" alt="' + esc(alt) + '" loading="lazy" decoding="async" onerror="qzImgError(this)">';
   }
 
+  // 视频走 /api/media 流式播放；poster 缺失就不带 poster 属性（空 src 会让 <video> 报错）。
+  function videoHtml(src, poster, label) {
+    const url = mediaUrl(src);
+    if (!url) return '';
+    const p = mediaUrl(poster);
+    return '<video class="video-player" controls preload="metadata"' +
+      (p ? ' poster="' + esc(p) + '"' : '') +
+      ' aria-label="' + esc(label || '视频') + '">' +
+      '<source src="' + esc(url) + '">' +
+      '你的浏览器不支持视频播放。</video>';
+  }
+
+  function videoListHtml(videos, label) {
+    const list = Array.isArray(videos) ? videos : [];
+    const html = list.map(function (v, i) {
+      const item = v && typeof v === 'object' ? v : {};
+      return videoHtml(item.file, item.poster, (label || '视频') + ' ' + (i + 1));
+    }).filter(Boolean).join('');
+    if (!html) return '';
+    return '<div class="video-grid">' + html + '</div>';
+  }
+
+  // 未完整/提示 N：与单文件查看器的 badge 语义保持一致，
+  // 让用户在 WebUI 里也能一眼看出这条是不是采全了。
+  function itemBadges(item) {
+    if (!item || typeof item !== 'object') return '';
+    const out = [];
+    if (item.completeness === 'partial') out.push('<span class="badge badge-partial">未完整</span>');
+    const issues = Array.isArray(item.issues) ? item.issues : [];
+    const warns = issues.filter(function (i) { return i && i.severity === 'warning'; }).length;
+    if (warns) out.push('<span class="badge badge-cancelled">提示 ' + esc(warns) + '</span>');
+    return out.join('');
+  }
+
   function albumModeLabel(mode) {
     if (mode === 'full') return '全部信息 + 全部原图';
     if (mode === 'cover') return '仅封面 + 信息';
@@ -209,16 +250,50 @@
     return String(fmt == null ? '' : fmt);
   }
 
+  // 与 style.css 里的 .badge-* 一一对应
+  const BADGE_STATUSES = [
+    'running', 'done', 'complete', 'partial', 'blocked',
+    'login_required', 'stopped', 'error', 'cancelled',
+  ];
+
   function taskStatusLabel(status) {
     if (status === 'running') return '运行中';
-    if (status === 'done') return '完成';
+    if (status === 'done' || status === 'complete') return '完成';
+    if (status === 'partial') return '未完整';
+    if (status === 'blocked') return '访问受限';
+    if (status === 'login_required') return '需要登录';
+    if (status === 'stopped') return '已停止';
     if (status === 'error') return '失败';
     if (status === 'cancelled') return '已停止';
     return '空闲';
   }
 
-  function taskKindLabel(kind) {
-    if (kind === 'login') return '扫码登录';
+  // 计划 Task 16：done/complete 是"全齐"，partial 是"有缺口但产物可用"，
+  // 两者在 UI 上必须一眼可分，否则用户会把未完整当成完整。
+  function isTaskFinished(status) {
+    return status === 'done' || status === 'complete' || status === 'partial';
+  }
+
+  const PHASE_LABEL = {
+    running: '采集中',
+    cooldown: '冷却中',
+    retry_wait: '等待重试',
+    finished: '已结束',
+  };
+
+  function phaseLabel(phase) {
+    return PHASE_LABEL[phase] || '';
+  }
+
+  // 冷却倒计时：服务端给绝对时间 cooldownUntil，前端按本地时钟算剩余秒数。
+  function cooldownRemainSec(until) {
+    if (!until) return 0;
+    const t = Date.parse(String(until));
+    if (!Number.isFinite(t)) return 0;
+    return Math.max(0, Math.ceil((t - Date.now()) / 1000));
+  }
+
+  function taskKindLabel(kind) {    if (kind === 'login') return '扫码登录';
     if (kind === 'capture') return '采集存档';
     if (kind === 'export') return '导出';
     return '任务';
@@ -806,6 +881,9 @@
     }
     const acct = s.account && typeof s.account === 'object' ? s.account : {};
     const loggedIn = !!s.loggedIn;
+    const sessionState = s.sessionState || 'missing';
+    const expired = sessionState === 'expired';
+    const unverified = sessionState === 'unverified';
     const uin = acct.uin !== null && acct.uin !== undefined && acct.uin !== '' ? String(acct.uin) : '';
     const counts = s.counts && typeof s.counts === 'object' ? s.counts : {};
     const task = s.task && typeof s.task === 'object' ? s.task : { status: 'idle' };
@@ -814,14 +892,14 @@
     const pct = clampPct(task.pct);
     const outDir = s.outputDir ? String(s.outputDir) : '';
     const loginAt = acct.loginAt ? fmtTime(acct.loginAt, true) : '';
-    const badgeCls = ['running', 'done', 'error', 'cancelled'].indexOf(status) !== -1 ? status : 'idle';
+    const badgeCls = BADGE_STATUSES.indexOf(status) !== -1 ? status : 'idle';
     host.innerHTML = `
       ${state.statusError ? `<div class="alert alert-warn" role="status"><span>状态刷新失败：${esc(state.statusError)}（当前显示上次数据）</span><button type="button" class="btn btn-sm" data-action="retry-status">重试</button></div>` : ''}
       <section class="card welcome-card">
         <div>
           <div class="eyebrow">账号状态</div>
-          <h2 class="welcome-title">${loggedIn ? `已登录 QQ ${esc(uin || '—')}` : '未登录'}</h2>
-          <p class="muted">${loggedIn ? (loginAt ? `登录时间：${esc(loginAt)}` : '登录态已保存，可以开始存档。') : (s.hasCookies ? '检测到本地登录缓存，但未识别到 QQ 号，请重新扫码登录。' : '请先到「登录」页扫码登录，再开始存档。')}</p>
+          <h2 class="welcome-title">${expired ? `登录已过期${uin ? `（原账号 ${esc(uin)}）` : ''}` : (loggedIn ? `已登录 QQ ${esc(uin || '—')}` : '未登录')}</h2>
+          <p class="muted">${expired ? '本地登录态已失效，可直接点击「扫码登录」重新登录，无需先退出。' : (loggedIn ? (unverified ? '暂时无法联网校验登录态，已保留本地登录信息；可稍后刷新或重新扫码。' : (loginAt ? `登录时间：${esc(loginAt)}` : '登录态已保存，可以开始存档。')) : (s.hasCookies ? '检测到本地登录缓存，但未识别到有效账号，请重新扫码登录。' : '请先到「登录」页扫码登录，再开始存档。'))}</p>
         </div>
         <div class="btn-row">
           ${loggedIn ? `<a class="btn btn-primary" href="#/capture">开始存档</a>` : `<a class="btn btn-primary" href="#/login">扫码登录</a>`}
@@ -877,6 +955,9 @@
     const running = isTaskRunning();
     const acct = s.account && typeof s.account === 'object' ? s.account : {};
     const loggedIn = !!s.loggedIn;
+    const sessionState = s.sessionState || 'missing';
+    const expired = sessionState === 'expired';
+    const unverified = sessionState === 'unverified';
     const uin = acct.uin !== null && acct.uin !== undefined && acct.uin !== '' ? String(acct.uin) : '';
     const loginAt = acct.loginAt ? fmtTime(acct.loginAt, true) : '';
     const task = s.task && typeof s.task === 'object' ? s.task : { status: 'idle' };
@@ -888,8 +969,8 @@
         ${state.statusError ? `<div class="alert alert-warn" role="status"><span>状态刷新失败：${esc(state.statusError)}</span><button type="button" class="btn btn-sm" data-action="retry-status">重试</button></div>` : ''}
         <section class="card info-card">
           <div class="eyebrow">账号状态</div>
-          <h2 class="welcome-title">${loggedIn ? `已登录 QQ ${esc(uin || '—')}` : '未登录'}</h2>
-          <p class="muted">${loggedIn ? (loginAt ? `登录时间：${esc(loginAt)}。登录态保存在本机运行时数据目录，过期后重新扫码即可。` : '登录态已保存，可以开始存档。') : '登录后即可采集说说、相册与留言板。登录过程会打开本机 Chrome 窗口。'}</p>
+          <h2 class="welcome-title">${expired ? '登录已过期' : (loggedIn ? `已登录 QQ ${esc(uin || '—')}` : '未登录')}</h2>
+          <p class="muted">${expired ? '本地登录态已失效：直接点击下方「扫码登录」重新扫码即可，无需先退出登录。登录会使用干净的浏览器会话，不会带入旧 cookie。' : (loggedIn ? (unverified ? '暂时无法联网校验登录态，已保留本地登录信息；可在网络恢复后刷新状态或重新扫码。' : (loginAt ? `登录时间：${esc(loginAt)}。登录态保存在本机运行时数据目录，过期后重新扫码即可。` : '登录态已保存，可以开始存档。')) : '登录后即可采集说说、相册与留言板。登录过程会打开本机 Chrome 窗口。')}</p>
           ${taskRunning ? `<div class="alert alert-info" role="status">${esc(taskKindLabel(task.kind))}任务正在运行（${clampPct(task.pct)}%）${task.kind === 'login' ? '，请在弹出的 Chrome 窗口中用手机 QQ 扫码。' : '，请等待完成或先到任务页停止。'} <a href="#/task">查看任务</a></div>` : ''}
         </section>
         <section class="card form-card">
@@ -999,6 +1080,7 @@
                 <option value="incremental"${selectedAttr(f.mode, 'incremental')}>增量存档（只补新增内容）</option>
                 <option value="fresh"${selectedAttr(f.mode, 'fresh')}>重新采集全部</option>
                 <option value="detail"${selectedAttr(f.mode, 'detail')}>只补说说详情</option>
+                <option value="retry"${selectedAttr(f.mode, 'retry')}>只补上次未完整的项</option>
               </select>
             </label>
             <label class="field">
@@ -1029,6 +1111,7 @@
         <section class="card form-card">
           <div class="btn-row">
             <button type="button" class="btn btn-primary btn-lg" data-action="start-capture" data-running-disable ${running ? 'disabled' : ''}>开始存档</button>
+            <button type="button" class="btn btn-lg retry-incomplete" data-action="retry-incomplete" data-running-disable ${running ? 'disabled' : ''}>重试未完整项</button>
             <span class="muted small">输出目录：<code class="path">${esc(defOut || '（默认目录）')}</code>（可在设置页修改）</span>
           </div>
         </section>
@@ -1058,33 +1141,58 @@
       return;
     }
     const slow = slowNum;
-    const mode = ['incremental', 'fresh', 'detail'].indexOf(f.mode) !== -1 ? f.mode : 'incremental';
+    const mode = ['incremental', 'fresh', 'detail', 'retry'].indexOf(f.mode) !== -1 ? f.mode : 'incremental';
     const albumMode = ['full', 'cover', 'info'].indexOf(f.albumMode) !== -1 ? f.albumMode : 'full';
     state.busy.capture = true;
     setBtnBusy(btn, true, '正在开始…');
     try {
       const body = { sections: sections, mode: mode, limit: limit, slow: slow, albumMode: albumMode, autoExport: !!f.autoExport };
       const resp = await api('POST', '/api/run', body);
-      const task = resp && resp.task;
-      const next = { status: 'running', kind: 'capture', pct: 0, msg: '正在启动采集…', logs: [] };
-      if (task && typeof task === 'object') {
-        if (task.status) next.status = task.status;
-        if (task.kind) next.kind = task.kind;
-        if (task.id) next.id = task.id;
-        if (task.pct !== undefined) next.pct = task.pct;
-        if (task.msg) next.msg = task.msg;
-        if (Array.isArray(task.logs)) next.logs = task.logs;
-        if (task.startedAt) next.startedAt = task.startedAt;
-      }
-      state.status = Object.assign({}, state.status || { counts: {} }, { task: next });
-      state.archiveDirty = true;
-      state.historyDirty = true;
-      toast('存档任务已开始。', 'success');
-      go('task');
-      schedulePoll();
-      loadStatus();
+      enterTaskState(resp, '存档任务已开始。');
     } catch (e) {
       toastError(e, '启动存档失败，请稍后重试。');
+      setBtnBusy(btn, false);
+    } finally {
+      state.busy.capture = false;
+    }
+  }
+
+  // 把"任务已启动"的前端状态收敛到一处：采集与重试共用，避免两处各写一遍。
+  function enterTaskState(resp, msg) {
+    const task = resp && resp.task;
+    const next = { status: 'running', kind: 'capture', pct: 0, msg: '正在启动采集…', logs: [] };
+    if (task && typeof task === 'object') {
+      if (task.status) next.status = task.status;
+      if (task.kind) next.kind = task.kind;
+      if (task.id) next.id = task.id;
+      if (task.pct !== undefined) next.pct = task.pct;
+      if (task.msg) next.msg = task.msg;
+      if (Array.isArray(task.logs)) next.logs = task.logs;
+      if (task.startedAt) next.startedAt = task.startedAt;
+    }
+    state.status = Object.assign({}, state.status || { counts: {} }, { task: next });
+    state.archiveDirty = true;
+    state.historyDirty = true;
+    toast(msg, 'success');
+    go('task');
+    schedulePoll();
+    loadStatus();
+  }
+
+  // 计划 Task 16：只补上次未完整的项。不传 limit/slow，让服务端用默认值——
+  // 重试是补缺口，不该被表单里的"这次只看前 N 条"影响。
+  async function doRetryIncomplete(btn) {
+    if (isTaskRunning() || state.busy.capture) return;
+    state.busy.capture = true;
+    setBtnBusy(btn, true, '正在开始…');
+    try {
+      const resp = await api('POST', '/api/run', {
+        mode: 'retry',
+        sections: ['feed', 'album', 'board'],
+      });
+      enterTaskState(resp, '正在重试未完整项。');
+    } catch (e) {
+      toastError(e, '启动重试失败，请稍后重试。');
       setBtnBusy(btn, false);
     } finally {
       state.busy.capture = false;
@@ -1172,7 +1280,7 @@
     const running = status === 'running';
     const pct = clampPct(task.pct);
     const statusText = taskStatusLabel(status);
-    const badgeCls = ['running', 'done', 'error', 'cancelled'].indexOf(status) !== -1 ? status : 'idle';
+    const badgeCls = BADGE_STATUSES.indexOf(status) !== -1 ? status : 'idle';
     const logs = Array.isArray(task.logs) ? task.logs : [];
     let logsHtml;
     if (logs.length) {
@@ -1187,6 +1295,39 @@
       ? (state.stopRequested
           ? `<button type="button" class="btn btn-danger" disabled>正在停止…</button>`
           : `<button type="button" class="btn btn-danger" data-action="stop-task" data-running-stop>停止任务</button>`)
+      : '';
+    // 规格 §4.4/§6.3：非 complete 的终态要给原因摘要 + 「重试未完整项」入口，
+    // 否则用户看到"未完整"却不知道点哪儿补。
+    const needRetry = !running && status !== 'idle' && status !== 'done' && status !== 'complete';
+    const retryBtn = needRetry
+      ? `<div class="btn-row"><button type="button" class="btn btn-primary" data-action="retry-incomplete">重试未完整项</button></div>`
+      : '';
+    const summary = task.reportSummary && typeof task.reportSummary === 'object' ? task.reportSummary : null;
+    let summaryHtml = '';
+    if (summary) {
+      const secs = Array.isArray(summary.sections) ? summary.sections : [];
+      const secText = secs
+        .filter((s) => s && (s.blocking || s.warning))
+        .map((s) => `${s.label}${s.blocking ? ` 未完整 ${s.blocking} 项` : ''}${s.warning ? `${s.blocking ? '、' : ''}提示 ${s.warning} 条` : ''}`)
+        .join('；');
+      const reasons = Array.isArray(summary.reasons) ? summary.reasons : [];
+      const reasonHtml = reasons.length
+        ? `<ul class="reason-list">${reasons.map((r) => `<li>${esc(r.message || r.code || '')}</li>`).join('')}</ul>`
+        : '';
+      if (secText || reasonHtml) {
+        summaryHtml = `<div class="alert alert-warn"><b>未完整摘要：</b><span>${esc(secText || '存在未完整项')}</span>${reasonHtml}</div>`;
+      }
+      if (summary.exportStatus === 'failed') {
+        summaryHtml += `<div class="alert alert-error"><b>导出失败：</b><span>采集数据已保存，但导出没成功，可到「导出」页重试。</span></div>`;
+      } else if (summary.exportStatus === 'partial') {
+        summaryHtml += `<div class="alert alert-warn"><span>部分导出格式被跳过，详见导出结果。</span></div>`;
+      }
+    }
+    // 冷却倒计时：cooldownUntil 是服务端绝对时间，剩余秒数在浏览器算。
+    const cdSec = cooldownRemainSec(task.cooldownUntil);
+    const phaseText = phaseLabel(task.phase);
+    const cooldownHtml = cdSec > 0
+      ? `<div class="alert alert-warn cooldown-note" role="status"><b>冷却中：</b><span>因触发访问限制暂停，剩余 <b class="cooldown-sec">${cdSec}</b> 秒（冷却期间也可以停止任务）。</span></div>`
       : '';
     const metaParts = [];
     if (task.startedAt) metaParts.push('开始时间：' + esc(fmtTime(task.startedAt, true) || String(task.startedAt)));
@@ -1207,11 +1348,17 @@
           ${stopBtn}
         </div>
         <div class="progress" role="progressbar" aria-label="任务进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><div class="progress-bar${running ? ' is-running' : ''}" style="width:${pct}%"></div></div>
-        <div class="progress-meta"><b class="pct">${pct}%</b><span class="current-msg">${esc(task.msg || (running ? '正在处理…' : ''))}</span></div>
+        <div class="progress-meta"><b class="pct">${pct}%</b><span class="current-msg">${esc(task.msg || (running ? '正在处理…' : ''))}</span>${phaseText ? `<span class="muted small">· ${esc(phaseText)}</span>` : ''}</div>
         ${metaHtml}
+        ${cooldownHtml}
         ${status === 'error' ? `<div class="alert alert-error" role="alert"><b>任务失败：</b><span>${esc(task.error || task.msg || '未知错误')}</span></div>` : ''}
         ${status === 'cancelled' ? `<div class="alert alert-warn">任务已停止。已经采集或导出的内容会保留。</div>` : ''}
-        ${status === 'done' ? taskResultHtml(task) : ''}
+        ${status === 'blocked' ? `<div class="alert alert-warn"><b>访问受限：</b><span>WAF 冷却次数已用尽，本次运行停止。已保存的数据保留，建议稍后再试。</span></div>` : ''}
+        ${status === 'login_required' ? `<div class="alert alert-warn"><b>需要登录：</b><span>登录态失效，请到「登录」页重新扫码后重试。</span></div>` : ''}
+        ${status === 'stopped' ? `<div class="alert alert-warn">任务已停止。已经采集或导出的内容会保留。</div>` : ''}
+        ${summaryHtml}
+        ${isTaskFinished(status) ? taskResultHtml(task) : ''}
+        ${retryBtn}
       </section>
       <section class="card log-card">
         <div class="log-head"><h3>运行日志</h3><span class="muted small">共 ${logs.length} 行</span></div>
@@ -1269,7 +1416,7 @@
     });
     const cover = mediaUrl(a.cover);
     const gallery = photos.length ? photos : (cover ? [cover] : []);
-    return { photos: photos, cover: cover, gallery: gallery };
+    return { photos: photos, cover: cover, gallery: gallery, videos: Array.isArray(a.videos) ? a.videos : [] };
   }
 
   function haystack(list) {
@@ -1462,11 +1609,12 @@
       ${mediaHtml}
       <div class="card-body">
         <div class="meta-row">
-          ${when ? `<span class="meta-chip">${esc(when)}</span>` : ''}
+          <span class="meta-chip">${esc(whenOrUnknown(when))}</span>
           ${item.device ? `<span class="meta-chip">${esc(item.device)}</span>` : ''}
           <span class="meta-chip">评论 ${esc(commentCount)}</span>
           <span class="meta-chip">赞 ${esc(like)}</span>
           ${count ? `<span class="meta-chip">配图 ${esc(count)}</span>` : ''}
+          ${itemBadges(item)}
         </div>
         <p class="feed-text">${esc(item.text || '')}</p>
         <span class="card-more">查看详情与评论 →</span>
@@ -1487,7 +1635,8 @@
         <h3 class="card-title">${esc(item.name || '未命名相册')}</h3>
         <div class="meta-row">
           <span class="meta-chip">${esc(count)} 张照片</span>
-          ${when ? `<span class="meta-chip">${esc(when)}</span>` : ''}
+          <span class="meta-chip">${esc(whenOrUnknown(when))}</span>
+          ${itemBadges(item)}
         </div>
         ${item.desc ? `<p class="muted small clamp-2">${esc(item.desc)}</p>` : ''}
         <span class="card-more">查看照片 →</span>
@@ -1508,7 +1657,8 @@
         <div class="meta-row">
           <span class="meta-chip">${esc(item.author || '匿名')}</span>
           ${item.floor !== undefined && item.floor !== null && item.floor !== '' ? `<span class="meta-chip">第 ${esc(item.floor)} 楼</span>` : ''}
-          ${when ? `<span class="meta-chip">${esc(when)}</span>` : ''}
+          <span class="meta-chip">${esc(whenOrUnknown(when))}</span>
+          ${itemBadges(item)}
         </div>
         <p class="feed-text">${esc(item.text || '')}</p>
         <span class="card-more">查看详情 →</span>
@@ -1902,7 +2052,7 @@
     const cm = c && typeof c === 'object' ? c : { text: c };
     const author = cm.author || cm.name || '匿名';
     const ct = cm.atRaw || cm.postedAtRaw || fmtTime(cm.postedAt || cm.at || cm.time) || '';
-    return `<li class="comment"><div class="comment-top"><b class="comment-author">${esc(author)}</b>${ct ? `<span class="muted small">${esc(ct)}</span>` : ''}</div><p class="comment-text">${esc(cm.text == null ? '' : cm.text)}</p></li>`;
+    return `<li class="comment"><div class="comment-top"><b class="comment-author">${esc(author)}</b><span class="muted small">${esc(ct || '时间未知')}</span></div><p class="comment-text">${esc(cm.text == null ? '' : cm.text)}</p></li>`;
   }
 
   function feedModalBody(item) {
@@ -1927,7 +2077,7 @@
       : '';
     return `${mainHtml}
       <div class="meta-row detail-meta">
-        ${when ? `<span class="meta-chip">${esc(when)}</span>` : ''}
+        <span class="meta-chip">${esc(whenOrUnknown(when))}</span>
         ${raw ? `<span class="meta-chip">${esc(raw)}</span>` : ''}
         ${item.device ? `<span class="meta-chip">${esc(item.device)}</span>` : ''}
         <span class="meta-chip">评论 ${esc(commentCount)}</span>
@@ -1935,6 +2085,7 @@
         ${item.privacy ? `<span class="meta-chip">可见范围：${esc(item.privacy)}</span>` : ''}
       </div>
       <div class="detail-text">${esc(item.text || '（无正文）')}</div>
+      ${videoListHtml(item.feedVideos, '说说视频')}
       <section class="detail-section"><h3 class="section-title">评论 ${comments.length}</h3>${commentsHtml}</section>
       ${thumbsHtml}`;
   }
@@ -1951,13 +2102,14 @@
       : `<div class="notice">这个相册没有保存照片（相册策略可能为「仅信息」，或原图抓取失败）。</div>`;
     return `<div class="meta-row detail-meta">
         <span class="meta-chip">${esc(count)} 张照片</span>
-        ${when ? `<span class="meta-chip">${esc(when)}</span>` : ''}
+        <span class="meta-chip">${esc(whenOrUnknown(when))}</span>
         ${last ? `<span class="meta-chip">最近上传 ${esc(last)}</span>` : ''}
         ${item.privacy ? `<span class="meta-chip">可见范围 ${esc(item.privacy)}</span>` : ''}
         ${item.photoMode ? `<span class="meta-chip">保存策略 ${esc(albumModeLabel(item.photoMode))}</span>` : ''}
       </div>
       ${item.desc ? `<div class="detail-text">${esc(item.desc)}</div>` : ''}
-      ${grid}`;
+      ${grid}
+      ${videoListHtml(parts.videos, '相册视频')}`;
   }
 
   function boardModalBody(item) {
@@ -1973,7 +2125,7 @@
         <span class="meta-chip">${esc(item.author || '匿名')}</span>
         ${item.floor !== undefined && item.floor !== null && item.floor !== '' ? `<span class="meta-chip">第 ${esc(item.floor)} 楼</span>` : ''}
         ${item.authorUin ? `<span class="meta-chip">QQ ${esc(item.authorUin)}</span>` : ''}
-        ${when ? `<span class="meta-chip">${esc(when)}</span>` : ''}
+        <span class="meta-chip">${esc(whenOrUnknown(when))}</span>
         ${raw ? `<span class="meta-chip">${esc(raw)}</span>` : ''}
       </div>
       <div class="detail-text">${esc(item.text || '（无内容）')}</div>`;
@@ -2244,6 +2396,9 @@
         return;
       case 'start-capture':
         doStartCapture(el);
+        return;
+      case 'retry-incomplete':
+        doRetryIncomplete(el);
         return;
       case 'start-export':
         doStartExport(el);

@@ -1,8 +1,8 @@
 {
   "name": "qzone-screenshot",
-  "version": "0.2.0",
+  "version": "0.3.1",
   "private": true,
-  "description": "以自己的浏览器身份逐条截图存档 QQ 空间的说说、相册与留言板，不调用任何 QZone 接口",
+  "description": "以自己的浏览器身份逐条截图存档 QQ 空间的说说、相册与留言板，并以只读 QZone 接口补全时间、正文与评论元数据",
   "license": "MIT",
   "author": "FiveDogs9152",
   "homepage": "https://github.com/FiveDogs9152/QZoneScreenshot-qzonecanthistory#readme",
@@ -27,7 +27,9 @@
   },
   "scripts": {
     "start": "node src/cli.js",
-    "test": "node --test --test-isolation=none test/unit/*.test.js",
+    "test": "node --test --test-isolation=none \"test/unit/*.test.js\"",
+    "test:smoke": "node test/ui-smoke.js",
+    "test:all": "npm test && node test/ui-smoke.js",
     "dist": "node scripts/build-dist.js"
   },
   "engines": {

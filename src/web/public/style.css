@@ -375,6 +375,12 @@ code,
   margin-top: 12px;
 }
 
+/* 重试是次要动作：视觉上不能和"开始存档"抢主按钮位置 */
+.retry-incomplete {
+  background: var(--surface-2);
+  color: var(--text-1);
+}
+
 .btn {
   display: inline-flex;
   align-items: center;
@@ -885,9 +891,49 @@ input::placeholder {
   color: var(--accent);
 }
 
-.badge-done {
+.badge-done,
+.badge-complete {
   background: var(--success-soft);
   color: var(--success);
+}
+
+/* 未完整用 warn 色：产物能用，但有缺口，不能与"完成"同色 */
+.badge-partial {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+/* 访问受限/需要登录是要用户去处理的状态，用 danger 才拉得住眼球 */
+.badge-blocked,
+.badge-login_required {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.badge-stopped {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+/* 冷却倒计时：和普通提示条区分开，用户在等的时候要能一眼看到剩余秒数 */
+.cooldown-note {
+  border-left: 3px solid var(--warn);
+}
+
+.cooldown-sec {
+  font-variant-numeric: tabular-nums;
+  font-size: 1.05em;
+}
+
+/* 未完整原因清单：任务页只显示前几条，缩进清楚即可 */
+.reason-list {
+  margin: 6px 0 0;
+  padding-left: 20px;
+  font-size: 0.92em;
+}
+
+.reason-list li {
+  margin: 2px 0;
 }
 
 .badge-error {
@@ -1708,6 +1754,22 @@ input::placeholder {
 .gallery-item:hover,
 .photo-item:hover {
   border-color: var(--accent);
+}
+
+/* 视频：宽屏一列铺满，窄屏自动换列，避免小窗里控制条挤成一团 */
+.video-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.video-player {
+  width: 100%;
+  max-height: 420px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #000;
 }
 
 /* ------------------------------------------------------------------ *

@@ -2,6 +2,9 @@
 const fs = require('fs');
 const path = require('path');
 const { parseAnyDateTime } = require('../util/time');
+const { sanitizeUrl } = require('../util/url');
+const { rebuildIntegrity } = require('../store/integrity');
+const { normalizeExportMeta, normalizeComment, sanitizeDeep } = require('./normalize');
 
 const SECTIONS = ['feed', 'album', 'board'];
 
@@ -158,19 +161,45 @@ function walkFeed(entryDir, dirName, year, meta, files, usedBases, opts) {
   assets.meta = metaTarget;
   files.push({ source: path.join(entryDir, 'meta.json'), target: metaTarget });
 
-  return {
+  const nm = normalizeExportMeta('feed', meta, { generatedAt: opts.generatedAt });
+  const videoPosters = [];
+  for (const name of listFiles(path.join(entryDir, 'videos'))) {
+    const abs = path.join(entryDir, 'videos', name);
+    const target = `${base}/视频封面/${name}`;
+    files.push({ source: abs, target });
+    let bytes = null;
+    try { bytes = fs.statSync(abs).size; } catch (_) {}
+    videoPosters.push({ file: target, sourceUrl: null, bytes });
+  }
+  const feedVideos = (Array.isArray(meta.feedVideos) ? meta.feedVideos : []).map((v) => {
+    const posterName = v && v.poster ? path.posix.basename(String(v.poster).replace(/\\/g, '/')) : null;
+    const poster = posterName ? videoPosters.find((x) => path.posix.basename(x.file) === posterName) : null;
+    return {
+      videoKey: (v && v.videoKey) || null,
+      sourceUrl: v && v.sourceUrl ? sanitizeUrl(v.sourceUrl) : null,
+      poster: poster ? poster.file : null,
+      posterUrl: v && v.posterUrl ? sanitizeUrl(v.posterUrl) : null,
+    };
+  });
+  return sanitizeDeep({
     id: feedId,
     feedId,
-    postedAt: meta.postedAt || null,
+    postedAt: nm.postedAt,
     postedAtRaw: meta.postedAtRaw || null,
+    postedTime: nm.time,
     text: meta.text || '',
     device: meta.device || null,
     counts: meta.counts || {},
     privacy: privacyOf(meta),
     uin: meta.uin || null,
-    comments: Array.isArray(meta.comments) ? meta.comments : [],
-    assets,
-  };
+    comments: (Array.isArray(meta.comments) ? meta.comments : [])
+      .map((c) => normalizeComment(c, { generatedAt: opts.generatedAt })),
+    feedVideos,
+    completeness: nm.completeness,
+    completenessRaw: nm.completenessRaw,
+    issues: nm.issues,
+    assets: { ...assets, videoPosters },
+  });
 }
 
 function walkAlbum(entryDir, dirName, year, meta, files, usedBases, opts) {
@@ -184,7 +213,7 @@ function walkAlbum(entryDir, dirName, year, meta, files, usedBases, opts) {
     opts,
     '相册',
   );
-  const assets = { cover: null, photos: [], meta: null };
+  const assets = { cover: null, photos: [], videos: [], videoPosters: [], meta: null };
 
   const cover = path.join(entryDir, 'cover.jpg');
   if (isFile(cover)) {
@@ -213,23 +242,71 @@ function walkAlbum(entryDir, dirName, year, meta, files, usedBases, opts) {
     });
   }
 
+  // 视频与封面：目录扫描是权威（meta 可能过时），meta 只用来补 videoId/mime/sourceUrl。
+  const metaVideos = Array.isArray(meta.videos) ? meta.videos : [];
+  const baseName = (v) => (v ? path.posix.basename(String(v).replace(/\\/g, '/')) : null);
+  const videoEntryByName = new Map();
+  for (const name of listFiles(path.join(entryDir, 'videos'))) {
+    const abs = path.join(entryDir, 'videos', name);
+    const target = `${base}/视频/${name}`;
+    files.push({ source: abs, target });
+    const info = metaVideos.find((v) => v && baseName(v.file) === name) || null;
+    let bytes = null;
+    try { bytes = fs.statSync(abs).size; } catch (_) {}
+    const entry = {
+      file: target,
+      videoId: (info && info.videoId) || null,
+      mime: (info && info.mime) || null,
+      format: (info && info.format) || null,
+      sourceUrl: info && info.sourceUrl ? sanitizeUrl(info.sourceUrl) : null,
+      bytes,
+      poster: null,
+    };
+    videoEntryByName.set(name, entry);
+    assets.videos.push(entry);
+  }
+  for (const name of listFiles(path.join(entryDir, 'posters'))) {
+    const abs = path.join(entryDir, 'posters', name);
+    const target = `${base}/视频封面/${name}`;
+    files.push({ source: abs, target });
+    const owner = metaVideos.find((v) => v && baseName(v.poster) === name) || null;
+    if (owner) {
+      const av = videoEntryByName.get(baseName(owner.file));
+      if (av) av.poster = target;
+    }
+    let bytes = null;
+    try { bytes = fs.statSync(abs).size; } catch (_) {}
+    assets.videoPosters.push({
+      file: target,
+      sourceUrl: owner && owner.posterSourceUrl ? sanitizeUrl(owner.posterSourceUrl) : null,
+      bytes,
+    });
+  }
+
   const metaTarget = `${base}/资料.json`;
   assets.meta = metaTarget;
   files.push({ source: path.join(entryDir, 'meta.json'), target: metaTarget });
 
-  return {
+  const nm = normalizeExportMeta('album', meta, { generatedAt: opts.generatedAt });
+  return sanitizeDeep({
     albumId,
     name: meta.name || '',
     desc: meta.desc ?? null,
     photoCount: meta.photoCount ?? assets.photos.length,
+    videoCount: meta.videoCount ?? assets.videos.length,
     privacy: meta.privacy ?? null,
     allowAccess: meta.allowAccess ?? null,
-    createTime: meta.createTime || null,
+    createTime: nm.postedAt,
+    createTimeInfo: nm.time,
     lastUpload: meta.lastUpload || null,
-    photoMode: meta.photoMode || 'cover',
+    photoMode: meta.albumMode || meta.photoMode || 'cover',
     photos: metaPhotos,
+    videos: metaVideos,
+    completeness: nm.completeness,
+    completenessRaw: nm.completenessRaw,
+    issues: nm.issues,
     assets,
-  };
+  });
 }
 
 function walkBoard(entryDir, dirName, year, meta, files, usedBases, opts) {
@@ -264,17 +341,22 @@ function walkBoard(entryDir, dirName, year, meta, files, usedBases, opts) {
   assets.meta = metaTarget;
   files.push({ source: path.join(entryDir, 'meta.json'), target: metaTarget });
 
-  return {
+  const nm = normalizeExportMeta('board', meta, { generatedAt: opts.generatedAt });
+  return sanitizeDeep({
     id: dirName,
     commentId,
     author: meta.author || '',
     authorUin: meta.authorUin ?? null,
     floor: meta.floor ?? null,
-    postedAt: meta.postedAt || null,
+    postedAt: nm.postedAt,
     postedAtRaw: meta.postedAtRaw || null,
+    postedTime: nm.time,
     text: meta.text || '',
+    completeness: nm.completeness,
+    completenessRaw: nm.completenessRaw,
+    issues: nm.issues,
     assets,
-  };
+  });
 }
 
 function walkStore(runtimeDir, opts = {}) {
@@ -309,8 +391,18 @@ function walkStore(runtimeDir, opts = {}) {
   const sortedAlbums = sortByTimeDesc(albums, ['createTime']);
   const sortedBoard = sortByTimeDesc(board, ['postedAt', 'postedAtRaw']);
 
-  const data = {
-    schema: 1,
+  // integrity 是可重建缓存：导出侧现算一份，异常不能让整次导出失败。
+  let integrity = null;
+  try {
+    integrity = rebuildIntegrity({
+      storeRoot: outRoot,
+      runtimeDir: path.resolve(runtimeDir),
+      now: opts.generatedAt || new Date().toISOString(),
+    });
+  } catch (_) { integrity = null; }
+
+  const data = sanitizeDeep({
+    schema: 2,
     title: opts.title || '我的 QQ 空间存档',
     generatedAt: opts.generatedAt || new Date().toISOString(),
     account: { uin: opts.uin || firstUin || null },
@@ -319,10 +411,11 @@ function walkStore(runtimeDir, opts = {}) {
       album: sortedAlbums.length,
       board: sortedBoard.length,
     },
+    integrity,
     feed: sortedFeed,
     albums: sortedAlbums,
     board: sortedBoard,
-  };
+  });
 
   return { data, files };
 }

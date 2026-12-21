@@ -9,6 +9,7 @@ const { walkStore } = require('../export/store');
 const { exportArchive } = require('../export/index');
 const { runCapture } = require('../core/capture');
 const auth = require('../session/auth');
+const api = require('../qzone/api');
 const { createLogger } = require('../util/log');
 const { openPath, openUrl } = require('../util/open');
 const { createTaskManager } = require('./tasks');
@@ -18,7 +19,7 @@ const BODY_LIMIT = 1024 * 1024;
 // NUL 字符（用 fromCharCode 构造，避免源码转义歧义）
 const NUL = String.fromCharCode(0);
 const SECTIONS = ['feed', 'album', 'board'];
-const MODES = ['incremental', 'fresh', 'detail'];
+const MODES = ['incremental', 'fresh', 'detail', 'retry'];
 const ALBUM_MODES = ['full', 'cover', 'info'];
 const FORMATS = ['zip', 'single', 'json'];
 const FOLDER_RE = /^\d{4}-\d{2}-\d{2}_\d{4}(-\d+)?$/;
@@ -284,6 +285,15 @@ function buildWebData(data, files, token, runtimeDir) {
     a.detail = mapPath(a.detail);
     a.meta = mapPath(a.meta);
     a.images = Array.isArray(a.images) ? a.images.map(mapPath) : [];
+    a.videoPosters = Array.isArray(a.videoPosters)
+      ? a.videoPosters.map((v) => (v && typeof v === 'object' ? { ...v, file: mapPath(v.file) } : null))
+      : [];
+    if (Array.isArray(item.feedVideos)) {
+      item.feedVideos = item.feedVideos.map((v) => {
+        if (!v || typeof v !== 'object') return null;
+        return { ...v, file: mapPath(v.file), poster: mapPath(v.poster) };
+      });
+    }
   }
   for (const item of webData.albums || []) {
     const a = item && item.assets;
@@ -292,6 +302,13 @@ function buildWebData(data, files, token, runtimeDir) {
     a.meta = mapPath(a.meta);
     a.photos = Array.isArray(a.photos)
       ? a.photos.map((ph) => (ph && typeof ph === 'object' ? { ...ph, file: mapPath(ph.file) } : null))
+      : [];
+    // 视频没有 /api/media 之外的取流方式，file 必须换成带 token 的 URL，否则前端播不了。
+    a.videos = Array.isArray(a.videos)
+      ? a.videos.map((v) => (v && typeof v === 'object' ? { ...v, file: mapPath(v.file), poster: mapPath(v.poster) } : null))
+      : [];
+    a.videoPosters = Array.isArray(a.videoPosters)
+      ? a.videoPosters.map((v) => (v && typeof v === 'object' ? { ...v, file: mapPath(v.file) } : null))
       : [];
   }
   for (const item of webData.board || []) {
@@ -315,7 +332,10 @@ function createServer(opts = {}) {
   // 内部测试注入点（向后兼容）：缺省使用真实实现，仅在传入函数时替换
   const runFn = typeof opts.runFn === 'function' ? opts.runFn : runCapture;
   const exportFn = typeof opts.exportFn === 'function' ? opts.exportFn : exportArchive;
+  const verifySessionFn = typeof opts.verifySession === 'function' ? opts.verifySession : api.verifySession;
   const manager = createTaskManager();
+  const sessionCache = new Map();
+  const SESSION_TTL_MS = 30000;
   const logDir = path.join(runtimeDir, '运行日志');
   let logSeq = 0;
 
@@ -389,8 +409,36 @@ function createServer(opts = {}) {
     } catch (e) {
       console.error(`[web] 读取存档统计失败：${(e && e.message) || e}`);
     }
+    let loggedIn = false;
+    let sessionState = 'missing';
+    let sessionCheckedAt = null;
+    let sessionReason = null;
+    if (account.uin && hasCookies) {
+      const key = `${runtimeDir}|${account.uin}`;
+      const now = Date.now();
+      let cached = sessionCache.get(key);
+      if (!cached || now - cached.at >= SESSION_TTL_MS) {
+        let result;
+        try {
+          result = await verifySessionFn({ runtimeDir, uin: account.uin, timeoutMs: 5000 });
+        } catch (e) {
+          result = { valid: null, reason: 'network', error: (e && e.message) || String(e) };
+        }
+        cached = { at: now, result };
+        sessionCache.set(key, cached);
+      }
+      const v = cached.result || { valid: null };
+      sessionCheckedAt = new Date(cached.at).toISOString();
+      sessionReason = v.reason || null;
+      if (v.valid === true) { loggedIn = true; sessionState = 'valid'; }
+      else if (v.valid === false) { loggedIn = false; sessionState = 'expired'; }
+      else { loggedIn = true; sessionState = 'unverified'; }
+    }
     sendJson(res, 200, {
-      loggedIn: Boolean(account.uin && hasCookies),
+      loggedIn,
+      sessionState,
+      sessionCheckedAt,
+      sessionReason,
       account,
       hasCookies,
       task: manager.snapshot(),
@@ -427,6 +475,7 @@ function createServer(opts = {}) {
       return;
     }
     const logger = makeRunLogger('login');
+    sessionCache.clear();
     startTask(res, 'login', async ({ emit, shouldStop }) => {
       const result = await auth.loginAndSave({
         log: logger,
@@ -436,6 +485,7 @@ function createServer(opts = {}) {
         shouldStop,
         runtimeDir,
       });
+      sessionCache.clear();
       emit({ pct: 100, msg: '登录成功' });
       return result;
     });
@@ -449,6 +499,7 @@ function createServer(opts = {}) {
     }
     try {
       await auth.logout(runtimeDir);
+      sessionCache.clear();
     } catch (e) {
       sendError(res, 500, 'LOGOUT_FAILED', `退出登录失败：${(e && e.message) || e}`);
       return;
@@ -482,10 +533,30 @@ function createServer(opts = {}) {
           if (pct != null) emit({ pct: Math.round(2 + (Number(pct) / 100) * 88), msg });
           else if (msg) emit({ msg });
         },
+        // 规格 §5.4：任务面板要显示当前阶段与冷却倒计时。
+        // 冷却事件从 RecoveryPolicy 走结构化日志进来，单独转成任务字段。
+        onEvent: (ev) => {
+          if (!ev || typeof ev !== 'object') return;
+          if (ev.event === 'cooldown_start') {
+            emit({
+              phase: 'cooldown',
+              cooldownUntil: ev.cooldownUntil || null,
+              msg: `触发访问限制，冷却 ${Math.round((Number(ev.waitMs) || 0) / 1000)} 秒…`,
+            });
+          } else if (ev.event === 'cooldown_end') {
+            emit({ phase: 'running', cooldownUntil: null, msg: '冷却结束，继续采集…' });
+          } else if (ev.event === 'retry') {
+            emit({
+              phase: 'retry_wait',
+              msg: `第 ${ev.attempt} 次重试（${ev.kind || '未知错误'}），等待 ${Math.round((Number(ev.waitMs) || 0) / 1000)} 秒…`,
+            });
+          }
+        },
         shouldStop,
       });
       const stats = (run && run.stats) || {};
       const sectionErrors = (run && run.sectionErrors) || [];
+      const report = (run && run.report) || null;
       if (run && run.stopped) {
         // 采集器报告已停止：抛 CANCELLED 让任务进入 cancelled（error 为空）
         emit({ msg: '已停止' });
@@ -507,7 +578,19 @@ function createServer(opts = {}) {
       } else {
         emit({ pct: 100, msg: '采集完成' });
       }
-      return { stats, export: exp, sectionErrors, stopped: false };
+      // 导出结果要并回报告，否则任务状态永远停在导出前的 complete。
+      if (report) {
+        const { mergeRunExport } = require('../core/exit-code');
+        const { finalizeReport, writeReport } = require('../core/report');
+        if (exp) mergeRunExport(report, exp);
+        finalizeReport(report, {});
+        try { writeReport(runtimeDir, report); } catch (_) { /* 报告落盘失败不影响任务 */ }
+      }
+      return {
+        stats, export: exp, sectionErrors, stopped: false,
+        // 老调用方（含测试）对 result 做深比较；没有报告时不要凭空多一个键。
+        ...(report ? { report } : {}),
+      };
     });
   }
 

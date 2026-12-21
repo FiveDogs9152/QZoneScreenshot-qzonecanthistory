@@ -27,6 +27,15 @@ function unescapeHtml(s) {
     .replace(/&#39;/g, "'");
 }
 
+/** 视频数：优先 data-video-total/data-video-count，否则回落到页面里的视频元素数 */
+function videoCountOf(tag, tail) {
+  const declared = Number(attr(tag, 'data-video-total') || attr(tag, 'data-video-count'));
+  if (Number.isFinite(declared) && declared > 0) return declared;
+  const m = /data-video-total="(\d+)"/.exec(tail);
+  if (m) return Number(m[1]);
+  return (tail.match(/<(?:video|div)[^>]*\bdata-video-(?:url|src)="[^"]+"/g) || []).length;
+}
+
 function parseAlbums(html, uin) {
   const out = [];
   const re = /<div\b[^>]*class="[^"]*\bmod-album\b[^"]*"[^>]*>/g;
@@ -45,6 +54,7 @@ function parseAlbums(html, uin) {
       name,
       desc: desc && desc !== 'undefined' ? desc : '',
       photoCount: Number.isFinite(total) ? total : 0,
+      videoCount: videoCountOf(tag, tail),
       createTime: Number(attr(tag, 'data-createtime')) || null,
       lastUpload: Number(attr(tag, 'data-lastuploadtime')) || null,
       privacy: attr(tag, 'data-priv'),

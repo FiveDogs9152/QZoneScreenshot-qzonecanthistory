@@ -3,9 +3,21 @@
  * 从 iframe 内的说说列表 HTML 解析条目。
  * 结构实测见 spec §6.1：<ol id="msgList"><li class="feed" data-tid=...>…
  */
-const { parseCnDateTime } = require('../util/time');
+const crypto = require('crypto');
+const { parseTimeValue } = require('../util/time');
+const { sanitizeUrl } = require('../util/url');
 
 const ITEM_OPEN = /<li\b(?=[^>]*class="[^"]*\bfeed\b)[^>]*>/g;
+
+// 视频候选：data-vid/vid 优先做键，缺失时用去掉签名与 query 的 URL 派生稳定键。
+// 只认 mp4/webm 直链或 video.qq.com 域名，避免把普通外链当成视频。
+function looksLikeVideo(url) {
+  return /\.(?:mp4|webm)(?:[?#]|$)/i.test(url) || /^https?:\/\/video\.qq\.com\//i.test(url);
+}
+
+function deriveVideoKey(url) {
+  return 'url_' + crypto.createHash('sha1').update(String(url).split(/[?#]/)[0]).digest('hex').slice(0, 16);
+}
 
 function unescapeHtml(s) {
   return String(s)
@@ -14,7 +26,15 @@ function unescapeHtml(s) {
     .replace(/&quot;/g, '"').replace(/&#39;/g, "'")
     .replace(/&amp;/g, '&');
 }
-function stripTags(s) { return unescapeHtml(String(s).replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim(); }
+function stripTags(s) {
+  return unescapeHtml(String(s == null ? '' : s)
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(?:div|p|li|blockquote)\s*>/gi, '\n')
+    .replace(/<[^>]+>/g, ''))
+    .replace(/\r\n?/g, '\n')
+    .split('\n').map((line) => line.replace(/[ \t]+/g, ' ').trim()).join('\n')
+    .replace(/\n{3,}/g, '\n\n').trim();
+}
 
 function attrIn(tag, name) {
   const m = new RegExp(`\\b${name}="([^"]*)"`).exec(tag || '');
@@ -36,7 +56,7 @@ function innerByClass(html, cls) {
   return m ? rest.slice(0, m.index) : rest;
 }
 
-function parseOne(html) {
+function parseOne(html, opts = {}) {
   const openTag = ITEM_OPEN.exec('') || null; // 占位，避免 lastIndex 复用问题
   void openTag;
   const self = /^<li\b[^>]*>/.exec(html)[0];
@@ -51,7 +71,8 @@ function parseOne(html) {
 
   const timeTag = firstTagByClass(html, 'goDetail');
   const postedAtRaw = timeTag ? attrIn(timeTag, 'title') : null;
-  const postedAt = parseCnDateTime(postedAtRaw);
+  const postedTime = parseTimeValue(postedAtRaw, { referenceNow: opts.referenceNow, origin: 'feed-list' });
+  const postedAt = postedTime.at;
 
   const devTag = firstTagByClass(html, 'custom-tail');
   let device = null;
@@ -81,15 +102,36 @@ function parseOne(html) {
   let im; while ((im = imgRe.exec(mediaHtml))) imageUrls.push(unescapeHtml(im[1]));
   const uniqImages = [...new Set(imageUrls)];
 
+  // 视频链接保留原始签名 URL（下载要用），但对外只暴露脱敏后的字符串。
+  const videoUrls = new Map();
+  const addVideo = (url, vid, poster) => {
+    const clean = url ? unescapeHtml(String(url)).trim() : '';
+    if (!clean || !looksLikeVideo(clean)) return;
+    const key = vid ? String(vid) : deriveVideoKey(clean);
+    if (videoUrls.has(key)) return;
+    videoUrls.set(key, { sourceUrl: clean, videoKey: key, posterUrl: poster || null });
+  };
+  const tagRe = /<a\b[^>]*>[\s\S]*?<\/a>|<video\b[^>]*>/gi;
+  let vm; while ((vm = tagRe.exec(mediaHtml))) {
+    const tag = vm[0];
+    const url = attrIn(tag, 'href') || attrIn(tag, 'src') || attrIn(tag, 'data-url');
+    const vid = attrIn(tag, 'data-vid') || attrIn(tag, 'vid');
+    const poster = (/<img\b[^>]*src="([^"]+)"/i.exec(tag) || [])[1] || attrIn(tag, 'poster');
+    if (url) addVideo(url, vid, poster ? unescapeHtml(poster) : null);
+  }
+  const feedVideos = [...videoUrls.values()];
+
   const hasMore = /class="[^"]*has_more_con\b/.test(html);
 
   return {
     feedId, uin, author, text,
-    postedAtRaw, postedAt,
-    postedAtSource: postedAt ? 'list-absolute' : null,
+    postedAtRaw, postedAt, postedTime,
+    postedAtSource: postedTime.at ? 'feed-list' : null,
     device, visibility,
     counts: { like, comment, forward: 0, view: null },
-    imageUrls: uniqImages,
+    imageUrls: uniqImages.map((u) => sanitizeUrl(u)),
+    imageSources: uniqImages,
+    feedVideos,
     hasMore,
   };
 }
@@ -108,8 +150,8 @@ function sliceItems(html) {
   return out;
 }
 
-function parseFeedNodes(html) {
-  return sliceItems(String(html || '')).map(parseOne).filter((x) => x.feedId);
+function parseFeedNodes(html, opts = {}) {
+  return sliceItems(String(html || '')).map((h) => parseOne(h, opts)).filter((x) => x.feedId);
 }
 
-module.exports = { parseFeedNodes, sliceItems, stripTags, unescapeHtml };
+module.exports = { parseFeedNodes, parseOne, sliceItems, stripTags, unescapeHtml };

@@ -34,7 +34,7 @@ async function openSession(cfg, opts = {}) {
   });
 
   let injected = 0;
-  if (!opts.ephemeral && fs.existsSync(cookieFile)) {
+  if (!opts.ephemeral && !opts.ignoreCookies && fs.existsSync(cookieFile)) {
     try {
       const cookies = JSON.parse(fs.readFileSync(cookieFile, 'utf8'));
       if (Array.isArray(cookies) && cookies.length) { await context.addCookies(cookies); injected = cookies.length; }

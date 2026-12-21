@@ -117,10 +117,16 @@ test('loginAndSave writes cookies/settings into runtimeDir, logout deletes them,
   await withMockedRequire({ [browserPath]: fakeBrowser, [loginPath]: fakeLogin, [authPath]: null }, async () => {
     const auth = require(authPath);
     const progress = [];
-    const r = await auth.loginAndSave({ log, runtimeDir: dir, onProgress: (p) => progress.push(p) });
+    let verifyCalls = 0;
+    const r = await auth.loginAndSave({
+      log, runtimeDir: dir, onProgress: (p) => progress.push(p),
+      deps: { verifySession: async () => { verifyCalls++; return { valid: true, uin: '1000000001' }; } },
+    });
     assert.strictEqual(openOpts.runtimeDir, dir);
     assert.strictEqual(openOpts.ephemeral, false);
     assert.strictEqual(openOpts.headless, false);
+    assert.strictEqual(openOpts.ignoreCookies, true, '扫码登录必须使用干净上下文');
+    assert.strictEqual(verifyCalls, 1);
     assert.strictEqual(saveCalls, 1);
     assert.strictEqual(saveDir, dir);
     assert.strictEqual(closeCalls, 1);
@@ -131,6 +137,8 @@ test('loginAndSave writes cookies/settings into runtimeDir, logout deletes them,
     assert.strictEqual(r.uin, '1000000001');
     assert.strictEqual(r.cookies, 2);
     assert.strictEqual(r.settings.account.uin, '1000000001');
+    assert.strictEqual(r.verified, true);
+    assert.ok(r.settings.account.verifiedAt);
     assert.deepStrictEqual(progress, [
       { pct: 10, msg: '等待扫码登录…' },
       { pct: 100, msg: '登录成功：QQ 1000000001' },
@@ -138,8 +146,8 @@ test('loginAndSave writes cookies/settings into runtimeDir, logout deletes them,
 
     const next = auth.logout(dir);
     assert.strictEqual(fs.existsSync(path.join(dir, 'cookies.json')), false);
-    assert.deepStrictEqual(next.account, { uin: null, loginAt: null });
-    assert.deepStrictEqual(settings.load(dir).account, { uin: null, loginAt: null });
+    assert.deepStrictEqual(next.account, { uin: null, loginAt: null, verifiedAt: null });
+    assert.deepStrictEqual(settings.load(dir).account, { uin: null, loginAt: null, verifiedAt: null });
 
     saveCalls = 0;
     saveDir = null;

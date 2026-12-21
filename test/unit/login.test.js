@@ -134,6 +134,6 @@ test('logout removes cookies.json and clears account in runtimeDir', (t) => {
 
   const next = logout(dir);
   assert.strictEqual(fs.existsSync(path.join(dir, 'cookies.json')), false);
-  assert.deepStrictEqual(next.account, { uin: null, loginAt: null });
-  assert.deepStrictEqual(settings.load(dir).account, { uin: null, loginAt: null });
+  assert.deepStrictEqual(next.account, { uin: null, loginAt: null, verifiedAt: null });
+  assert.deepStrictEqual(settings.load(dir).account, { uin: null, loginAt: null, verifiedAt: null });
 });
